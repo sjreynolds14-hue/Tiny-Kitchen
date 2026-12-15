@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wobble Kitchen Multiplayer</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { overflow: hidden; background: #1a202c; user-select: none; }
+
+        /* Title Screen */
+        #title-screen {
+            position: fixed; inset: 0;
+            background: radial-gradient(circle at center, rgba(15, 23, 42, 0.55) 0%, rgba(10, 15, 28, 0.9) 100%);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 100; color: white; backdrop-filter: blur(4px); padding: 20px;
+        }
+        .game-banner { text-align: center; margin-bottom: 18px; }
+        .game-banner h1 { font-size: 44px; font-weight: 900; color: #ffca28; text-shadow: 0 4px 0 #b7791f; }
+        .game-banner p { font-size: 13px; font-weight: 700; letter-spacing: 3px; text-transform: uppercase; color: #e2e8f0; margin-top: 4px; }
+
+        .lobby-grid { display: flex; gap: 20px; max-width: 780px; width: 100%; flex-wrap: wrap; justify-content: center; }
+        .panel {
+            background: rgba(26, 32, 44, 0.94); border: 2px solid #4a5568; border-radius: 16px;
+            padding: 22px; flex: 1; min-width: 300px; display: flex; flex-direction: column; justify-content: space-between;
+        }
+        .panel-title { font-size: 13px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: #ffca28; margin-bottom: 12px; text-align: center; }
+
+        /* 3D Preview */
+        #preview-container {
+            width: 100%; height: 220px;
+            background: radial-gradient(circle at center, #2d3748 0%, #171923 100%);
+            border-radius: 12px; border: 1px solid #4a5568;
+            margin-bottom: 14px; overflow: hidden; position: relative;
+        }
+        #preview-container canvas { display: block; width: 100%; height: 100%; }
+        #selected-color-name {
+            position: absolute; bottom: 8px; left: 0; right: 0; text-align: center;
+            font-size: 12px; font-weight: bold; color: #cbd5e0; letter-spacing: 1px; text-transform: uppercase; pointer-events: none;
+        }
+
+        .colors { display: flex; justify-content: center; flex-wrap: wrap; gap: 9px; }
+        .color-btn {
+            width: 36px; height: 36px; border-radius: 50%; border: 3px solid rgba(255,255,255,0.25);
+            cursor: pointer; transition: transform 0.15s, border-color 0.15s;
+        }
+        .color-btn:hover { transform: scale(1.12); }
+        .color-btn.selected { border-color: #ffffff; transform: scale(1.18); box-shadow: 0 0 14px rgba(255,255,255,0.85); }
+
+        label { display: block; font-size: 12px; font-weight: 700; color: #a0aec0; margin-bottom: 6px; text-transform: uppercase; }
+        input[type="text"] {
+            width: 100%; padding: 11px 14px; border-radius: 10px; border: 2px solid #4a5568;
+            background: #171923; color: white; font-size: 15px; font-weight: 600; margin-bottom: 14px; outline: none;
+        }
+        input[type="text"]:focus { border-color: #ffca28; }
+
+        button {
+            width: 100%; padding: 13px; border: none; border-radius: 10px; font-weight: 800;
+            font-size: 14px; letter-spacing: 1px; text-transform: uppercase; cursor: pointer;
+        }
+        button:hover { filter: brightness(1.1); }
+        .btn-host { background: #38a169; color: white; }
+        .btn-join { background: #3182ce; color: white; }
+
+        .divider { margin: 16px 0; border-top: 1px solid #4a5568; position: relative; text-align: center; }
+        .divider span { background: #1a202c; padding: 0 10px; position: relative; top: -10px; font-size: 11px; font-weight: 800; color: #a0aec0; }
+        #status { margin-top: 10px; font-size: 13px; font-weight: 600; color: #fbd38d; min-height: 18px; text-align: center; }
+
+        /* HUD */
+        #hud { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+        #top-bar { position: absolute; top: 15px; left: 15px; right: 15px; display: flex; justify-content: space-between; align-items: flex-start; }
+        .pill { background: rgba(0,0,0,0.75); color: white; padding: 9px 16px; border-radius: 20px; font-size: 14px; pointer-events: auto; border: 1px solid rgba(255,255,255,0.2); }
+        #mic-btn { width: auto; background: #e53e3e; color: white; padding: 9px 16px; border-radius: 20px; font-size: 13px; pointer-events: auto; }
+        #mic-btn.active { background: #38a169; }
+
+        #minigame-hud { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+        #minigame-banner {
+            background: rgba(15, 23, 42, 0.9); border: 2px solid #ffca28; border-radius: 16px;
+            padding: 10px 22px; text-align: center; color: white; min-width: 290px;
+        }
+        #mg-title { font-size: 16px; font-weight: 900; color: #ffca28; text-transform: uppercase; }
+        #mg-desc { font-size: 12px; color: #e2e8f0; margin-top: 2px; }
+        #mg-timer { font-size: 18px; font-weight: 900; color: #68d391; margin-top: 4px; }
+
+        #host-mg-controls { display: none; gap: 6px; pointer-events: auto; flex-wrap: wrap; justify-content: center; }
+        .mg-btn { width: auto; padding: 6px 12px; font-size: 11px; border-radius: 10px; background: #2d3748; color: #ffca28; border: 1px solid #ffca28; }
+        .mg-btn:hover { background: #ffca28; color: #1a202c; }
+        .mg-btn.stop { border-color: #fc8181; color: #fc8181; }
+        .mg-btn.stop:hover { background: #fc8181; color: #1a202c; }
+
+        #leaderboard {
+            position: absolute; top: 65px; right: 15px; background: rgba(0,0,0,0.7);
+            border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; padding: 10px 14px; color: white; min-width: 180px; font-size: 13px;
+        }
+        #leaderboard h4 { font-size: 11px; text-transform: uppercase; color: #ffca28; margin-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,0.15); padding-bottom: 4px; }
+        .lb-row { display: flex; justify-content: space-between; margin: 3px 0; font-weight: 600; }
+
+        #crosshair { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; background: rgba(255,255,255,0.75); border-radius: 50%; transform: translate(-50%, -50%); }
+        #chat-box { position: absolute; bottom: 20px; left: 20px; width: 310px; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
+        #messages { height: 140px; overflow-y: auto; background: rgba(0,0,0,0.65); padding: 10px; border-radius: 8px; color: white; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+        #chat-input { padding: 10px; border-radius: 8px; border: none; margin-bottom: 0; background: rgba(0,0,0,0.85); color: white; outline: none; font-size: 13px; }
+        #controls-hint { position: absolute; bottom: 20px; right: 20px; background: rgba(0,0,0,0.65); color: #cbd5e0; padding: 12px; border-radius: 8px; font-size: 12px; line-height: 1.6; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+</head>
+<body>
+
+<div id="title-screen">
+    <div class="game-banner">
+        <h1>WOBBLE KITCHEN</h1>
+        <p>Low-Poly Ant-Sized Multiplayer</p>
+    </div>
+
+    <div class="lobby-grid">
+        <div class="panel">
+            <div class="panel-title">1. Customize Your Wobbler</div>
+            <div id="preview-container">
+                <div id="selected-color-name">Red Wobbler</div>
+            </div>
+            <div>
+                <label style="text-align: center; margin-bottom: 10px;">Select Color</label>
+                <div class="colors">
+                    <div class="color-btn selected" data-name="Red" style="background: #e53e3e;" data-color="#e53e3e"></div>
+                    <div class="color-btn" data-name="Orange" style="background: #ed8936;" data-color="#ed8936"></div>
+                    <div class="color-btn" data-name="Yellow" style="background: #ecc94b;" data-color="#ecc94b"></div>
+                    <div class="color-btn" data-name="Green" style="background: #38a169;" data-color="#38a169"></div>
+                    <div class="color-btn" data-name="Blue" style="background: #3182ce;" data-color="#3182ce"></div>
+                    <div class="color-btn" data-name="Indigo" style="background: #5a67d8;" data-color="#5a67d8"></div>
+                    <div class="color-btn" data-name="Violet" style="background: #9f7aea;" data-color="#9f7aea"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div>
+                <div class="panel-title">2. Join or Host Server</div>
+                <label for="username">Wobbler Nickname</label>
+                <input type="text" id="username" placeholder="Enter nickname..." maxlength="18" value="Wobbler">
+                <button class="btn-host" onclick="startHost()">Create New Server</button>
+
+                <div class="divider"><span>OR JOIN WITH 8-DIGIT CODE</span></div>
+
+                <label for="room-code-input">8-Digit Server Code</label>
+                <input type="text" id="room-code-input" placeholder="00000000" maxlength="8" inputmode="numeric" style="text-align: center; letter-spacing: 4px; font-size: 20px;">
+                <button class="btn-join" onclick="joinGame()">Join Server</button>
+            </div>
+            <div id="status"></div>
+        </div>
+    </div>
+</div>
+
+<div id="hud">
+    <div id="top-bar">
+        <div class="pill">Code: <strong id="display-room" style="color: #ffca28; letter-spacing: 2px; user-select: text;">--------</strong></div>
+        <div id="minigame-hud">
+            <div id="minigame-banner">
+                <div id="mg-title">Free Roam Kitchen</div>
+                <div id="mg-desc">Next minigame starts automatically!</div>
+                <div id="mg-timer">Next in 3:00</div>
+            </div>
+            <div id="host-mg-controls">
+                <button class="mg-btn" onclick="hostStartMinigame('crumbs')">Crumb Rush</button>
+                <button class="mg-btn" onclick="hostStartMinigame('koth')">King of Fridge</button>
+                <button class="mg-btn" onclick="hostStartMinigame('lava')">Floor is Lava</button>
+                <button class="mg-btn stop" onclick="hostStopMinigame()">End Now</button>
+            </div>
+        </div>
+        <button id="mic-btn" onclick="toggleMic()">Mic: OFF</button>
+    </div>
+
+    <div id="leaderboard">
+        <h4>Scores</h4>
+        <div id="lb-list"></div>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="chat-box">
+        <div id="messages"></div>
+        <input type="text" id="chat-input" placeholder="Press ENTER to chat...">
+    </div>
+    <div id="controls-hint">
+        <strong>Controls:</strong><br>
+        Click screen to lock mouse<br>
+        <strong>WASD</strong> - Move &amp; Wobble<br>
+        <strong>SPACE</strong> - Jump<br>
+        <strong>ESC</strong> - Unlock cursor<br>
+        <strong>ENTER</strong> - Chat
+    </div>
+</div>
+
+<div id="audio-container"></div>
+
+<script>
+// --- STATE ---
+let peer, myId, myName = "Wobbler", myColor = '#e53e3e', selectedColorLabel = 'Red', isHost = false, inGame = false;
+let connections = {}, remotePlayers = {}, localStream = null, micEnabled = false, myScore = 0;
+
+// --- MINIGAMES & 3-MINUTE AUTO-ROTATION ---
+const AUTO_ROTATION_SEC = 180; // 3 minutes
+const MINIGAME_MODES = ['crumbs', 'koth', 'lava'];
+let nextModeIndex = 0;
+let activeMinigame = null, mgEndTime = 0, nextAutoMgTime = 0, mgInterval = null;
+let crumbs = [], kothRingMesh = null, lavaMesh = null, lavaHeight = -2, lavaAlive = true;
+
+function isRainbowSecret(name) { return (name || "").trim().toLowerCase() === "bamalamadingdong"; }
+function setStatus(msg) { document.getElementById('status').innerText = msg; }
+function generate8DigitCode() { return Math.floor(10000000 + Math.random() * 90000000).toString(); }
+
+function formatTimeMMSS(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+document.getElementById('room-code-input').addEventListener('input', (e) => {
+    e.target.value = e.target.value.replace(/\D/g, '').slice(0, 8);
+});
+
+async function initMedia() {
+    try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        localStream.getAudioTracks()[0].enabled = false;
+    } catch (e) {
+        addChatMessage("System", "Mic unavailable. Text chat is ready!", "#fbd38d");
+    }
+}
+
+function toggleMic() {
+    if (!localStream) return alert("No microphone detected!");
+    micEnabled = !micEnabled;
+    localStream.getAudioTracks()[0].enabled = micEnabled;
+    const btn = document.getElementById('mic-btn');
+    btn.innerText = micEnabled ? "Mic: ON" : "Mic: OFF";
+    btn.classList.toggle('active', micEnabled);
+}
+
+async function startHost() {
+    myName = document.getElementById('username').value.trim() || "Wobbler";
+    const roomCode = generate8DigitCode();
+    setStatus("Creating server " + roomCode + "...");
+    await initMedia();
+
+    peer = new Peer('WOBBLE-' + roomCode);
+    peer.on('open', (id) => {
+        myId = id; isHost = true;
+        enterGame(roomCode);
+        document.getElementById('host-mg-controls').style.display = 'flex';
+        scheduleNextAutoMinigame();
+        addChatMessage("System", `Hosted! Code: ${roomCode}. Minigames auto-start every 3 minutes!`, "#68d391");
+    });
+    peer.on('connection', setupConnection);
+    peer.on('call', handleIncomingCall);
+    peer.on('error', (err) => setStatus("Error: " + err.type));
+}
+
+async function joinGame() {
+    myName = document.getElementById('username').value.trim() || "Wobbler";
+    const code = document.getElementById('room-code-input').value.trim();
+    if (!/^\d{8}$/.test(code)) return setStatus("Enter a valid 8-digit code!");
+    setStatus("Connecting to " + code + "...");
+    await initMedia();
+
+    peer = new Peer();
+    peer.on('open', (id) => {
+        myId = id;
+        const hostId = 'WOBBLE-' + code;
+        const conn = peer.connect(hostId);
+        setupConnection(conn);
+        if (localStream) handleCallStream(peer.call(hostId, localStream));
+        enterGame(code);
+    });
+    peer.on('connection', setupConnection);
+    peer.on('call', handleIncomingCall);
+    peer.on('error', () => setStatus("Could not find server: " + code));
+}
+
+function handleIncomingCall(call) { call.answer(localStream || undefined); handleCallStream(call); }
+function handleCallStream(call) {
+    call.on('stream', (remoteStream) => {
+        let audio = document.getElementById('audio-' + call.peer);
+        if (!audio) {
+            audio = document.createElement('audio');
+            audio.id = 'audio-' + call.peer; audio.autoplay = true;
+            document.getElementById('audio-container').appendChild(audio);
+        }
+        audio.srcObject = remoteStream;
+    });
+}
+
+function setupConnection(conn) {
+    conn.on('open', () => {
+        connections[conn.peer] = conn;
+        conn.send({ type: 'intro', name: myName, color: myColor, score: myScore, peers: Object.keys(connections) });
+        if (isHost) {
+            if (activeMinigame) {
+                conn.send({ type: 'mg_start', mode: activeMinigame, endTime: mgEndTime, crumbs: crumbs.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z, active: c.active })) });
+            } else {
+                conn.send({ type: 'mg_schedule', nextTime: nextAutoMgTime });
+            }
+        }
+        updateLeaderboard();
+    });
+
+    conn.on('data', (data) => {
+        if (data.type === 'intro') {
+            addChatMessage("System", `${data.name} joined!`, "#63b3ed");
+            spawnRemotePlayer(conn.peer, data.name, data.color, data.score || 0);
+            updateLeaderboard();
+            if (data.peers) {
+                data.peers.forEach(pId => {
+                    if (pId !== myId && !connections[pId]) {
+                        const newConn = peer.connect(pId);
+                        setupConnection(newConn);
+                        if (localStream) handleCallStream(peer.call(pId, localStream));
+                    }
+                });
+            }
+        } else if (data.type === 'move' && remotePlayers[conn.peer]) {
+            remotePlayers[conn.peer].targetPos.set(data.x, data.y, data.z);
+            remotePlayers[conn.peer].targetRot = data.ry;
+            remotePlayers[conn.peer].isMoving = data.moving;
+        } else if (data.type === 'chat') {
+            addChatMessage(data.name, data.msg, data.color);
+        } else if (data.type === 'score' && remotePlayers[conn.peer]) {
+            remotePlayers[conn.peer].score = data.score;
+            updateLeaderboard();
+        } else if (data.type === 'mg_start') {
+            applyMinigameStart(data.mode, data.endTime, data.crumbs);
+        } else if (data.type === 'mg_stop') {
+            applyMinigameStop(data.winnerText, data.nextTime);
+        } else if (data.type === 'mg_schedule') {
+            nextAutoMgTime = data.nextTime;
+        } else if (data.type === 'crumb_taken') {
+            const c = crumbs.find(item => item.id === data.id);
+            if (c && c.active) { c.active = false; c.mesh.visible = false; }
+        } else if (data.type === 'lava_sync') {
+            lavaHeight = data.height;
+        }
+    });
+
+    conn.on('close', () => {
+        if (remotePlayers[conn.peer]) {
+            addChatMessage("System", `${remotePlayers[conn.peer].name} left.`, "#fc8181");
+            scene.remove(remotePlayers[conn.peer].mesh);
+            delete remotePlayers[conn.peer];
+            updateLeaderboard();
+        }
+        delete connections[conn.peer];
+    });
+}
+
+function broadcast(data) { Object.values(connections).forEach(c => { if (c.open) c.send(data); }); }
+function addScore(pts) { myScore += pts; updateLeaderboard(); broadcast({ type: 'score', score: myScore }); }
+
+function updateLeaderboard() {
+    const entries = [{ name: myName + " (You)", score: myScore, color: myColor }, ...Object.values(remotePlayers).map(rp => ({ name: rp.name, score: rp.score || 0, color: rp.color }))];
+    entries.sort((a, b) => b.score - a.score);
+    document.getElementById('lb-list').innerHTML = entries.map((e, i) => `<div class="lb-row"><span style="color:${e.color}">${i === 0 ? '[1st] ' : ''}${e.name}</span><span>${e.score}</span></div>`).join('');
+}
+
+// --- MINIGAMES ENGINE ---
+const CRUMB_LOCATIONS = [
+    { x: 0, y: 1, z: 25 }, { x: -18, y: 1, z: 10 }, { x: 20, y: 1, z: 5 },
+    { x: 15, y: 3, z: 35 }, { x: -25, y: 5, z: 30 }, { x: -8, y: 2.5, z: 42 },
+    { x: -24, y: 4.2, z: -2 }, { x: -25, y: 10.6, z: -14 }, { x: -24, y: 17, z: -26 },
+    { x: -10, y: 23.5, z: -14 }, { x: 11, y: 23.5, z: -9 }, { x: 0, y: 21, z: -11 },
+    { x: 23, y: 10.5, z: 22 }, { x: 42, y: 18, z: 22 }, { x: 48, y: 25, z: 25 },
+    { x: -38, y: 10.6, z: -54 }, { x: -15, y: 21, z: -76 }, { x: 26, y: 21, z: -77 },
+    { x: 46, y: 22, z: -77 }, { x: -60, y: 53.5, z: -65 }
+];
+
+function scheduleNextAutoMinigame() {
+    nextAutoMgTime = Date.now() + AUTO_ROTATION_SEC * 1000;
+    if (isHost) broadcast({ type: 'mg_schedule', nextTime: nextAutoMgTime });
+}
+
+function clearMinigameObjects() {
+    crumbs.forEach(c => scene.remove(c.mesh)); crumbs = [];
+    if (kothRingMesh) { scene.remove(kothRingMesh); kothRingMesh = null; }
+    if (lavaMesh) { scene.remove(lavaMesh); lavaMesh = null; }
+    lavaHeight = -2; lavaAlive = true;
+}
+
+function hostStartMinigame(mode) {
+    if (!isHost) return;
+    if (activeMinigame) hostStopMinigame(true);
+    const endTime = Date.now() + (mode === 'lava' ? 50 : 60) * 1000;
+    const crumbData = mode === 'crumbs' ? CRUMB_LOCATIONS.map((p, id) => ({ id, ...p, active: true })) : [];
+    applyMinigameStart(mode, endTime, crumbData);
+    broadcast({ type: 'mg_start', mode, endTime, crumbs: crumbData });
+}
+
+function hostStopMinigame(silent = false) {
+    if (!isHost || !activeMinigame) return;
+    const entries = [{ name: myName, score: myScore }, ...Object.values(remotePlayers).map(r => ({ name: r.name, score: r.score || 0 }))].sort((a, b) => b.score - a.score);
+    const winnerText = entries.length ? `Winner: ${entries[0].name} (${entries[0].score} pts)!` : "Minigame ended!";
+    nextAutoMgTime = Date.now() + AUTO_ROTATION_SEC * 1000;
+    applyMinigameStop(silent ? null : winnerText, nextAutoMgTime);
+    broadcast({ type: 'mg_stop', winnerText: silent ? null : winnerText, nextTime: nextAutoMgTime });
+}
+
+function applyMinigameStart(mode, endTime, crumbData) {
+    clearMinigameObjects();
+    activeMinigame = mode; mgEndTime = endTime; myScore = 0;
+    Object.values(remotePlayers).forEach(rp => rp.score = 0);
+    updateLeaderboard();
+
+    const titleEl = document.getElementById('mg-title'), descEl = document.getElementById('mg-desc');
+
+    if (mode === 'crumbs') {
+        titleEl.innerText = "Crumb Rush";
+        descEl.innerText = "Collect golden cheese crumbs (+10 pts)!";
+        addChatMessage("Minigame", "CRUMB RUSH started!", "#ffca28");
+        const geo = new THREE.OctahedronGeometry(0.95, 0);
+        const mat = new THREE.MeshStandardMaterial({ color: 0xffca28, emissive: 0xb7791f, emissiveIntensity: 0.4, flatShading: true });
+        crumbData.forEach(c => {
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(c.x, c.y, c.z); mesh.visible = c.active; scene.add(mesh);
+            crumbs.push({ ...c, mesh });
+        });
+    } else if (mode === 'koth') {
+        titleEl.innerText = "King of the Fridge";
+        descEl.innerText = "Hold the Fridge Top (+5 pts/sec)!";
+        addChatMessage("Minigame", "KING OF THE FRIDGE started!", "#ffca28");
+        kothRingMesh = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 0.4, 24), new THREE.MeshBasicMaterial({ color: 0xffca28, transparent: true, opacity: 0.55 }));
+        kothRingMesh.position.set(-60, 52.2, -65); scene.add(kothRingMesh);
+    } else if (mode === 'lava') {
+        titleEl.innerText = "The Floor is Lava";
+        descEl.innerText = "Climb high onto counters & appliances!";
+        addChatMessage("Minigame", "THE FLOOR IS LAVA started!", "#fc8181");
+        playerPos.set((Math.random() - 0.5) * 16, 1, 18); playerVel.set(0, 0, 0);
+        lavaHeight = 0.2; lavaAlive = true;
+        lavaMesh = new THREE.Mesh(new THREE.PlaneGeometry(180, 180), new THREE.MeshBasicMaterial({ color: 0xf56565, transparent: true, opacity: 0.78, side: THREE.DoubleSide }));
+        lavaMesh.rotation.x = -Math.PI / 2; lavaMesh.position.y = lavaHeight; scene.add(lavaMesh);
+    }
+}
+
+function applyMinigameStop(winnerText, nextTime) {
+    clearMinigameObjects();
+    activeMinigame = null;
+    if (nextTime) nextAutoMgTime = nextTime;
+    document.getElementById('mg-title').innerText = "Free Roam Kitchen";
+    document.getElementById('mg-desc').innerText = winnerText || "Next minigame starts automatically!";
+    if (winnerText) addChatMessage("Minigame", winnerText, "#68d391");
+}
+
+function startMasterMinigameLoop() {
+    if (mgInterval) clearInterval(mgInterval);
+    nextAutoMgTime = Date.now() + AUTO_ROTATION_SEC * 1000;
+    mgInterval = setInterval(() => {
+        if (!inGame) return;
+        const timerEl = document.getElementById('mg-timer');
+
+        if (activeMinigame) {
+            const remaining = Math.max(0, Math.ceil((mgEndTime - Date.now()) / 1000));
+            timerEl.style.color = "#68d391";
+            timerEl.innerText = remaining + "s left";
+
+            if (activeMinigame === 'koth') {
+                const dx = playerPos.x - (-60), dz = playerPos.z - (-65);
+                if (playerPos.y >= 51.5 && (dx * dx + dz * dz) <= 55) addScore(5);
+            } else if (activeMinigame === 'lava' && lavaAlive) {
+                addScore(2);
+            }
+            if (isHost && remaining <= 0) hostStopMinigame(false);
+        } else {
+            const waitSec = Math.max(0, Math.ceil((nextAutoMgTime - Date.now()) / 1000));
+            timerEl.style.color = "#fbd38d";
+            timerEl.innerText = "Next in " + formatTimeMMSS(waitSec);
+
+            if (isHost && waitSec <= 0) {
+                const mode = MINIGAME_MODES[nextModeIndex % MINIGAME_MODES.length];
+                nextModeIndex++;
+                hostStartMinigame(mode);
+            }
+        }
+    }, 1000);
+}
+
+// --- CHAT ---
+const chatInput = document.getElementById('chat-input'), messagesDiv = document.getElementById('messages');
+function addChatMessage(sender, text, color = "#ffffff") {
+    const div = document.createElement('div');
+    div.innerHTML = `<strong style="color:${isRainbowSecret(sender) ? '#ffca28' : color}">${sender}:</strong> ${text}`;
+    messagesDiv.appendChild(div); messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && inGame) {
+        if (document.activeElement === chatInput) {
+            const msg = chatInput.value.trim();
+            if (msg) { addChatMessage(myName, msg, myColor); broadcast({ type: 'chat', name: myName, msg, color: myColor }); chatInput.value = ''; }
+            chatInput.blur(); renderer.domElement.requestPointerLock();
+        } else { document.exitPointerLock(); chatInput.focus(); }
+    }
+});
+
+// --- WOBBLER MESH ---
+function createWobblerMesh(colorHex, nameText) {
+    const group = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: colorHex, flatShading: true, roughness: 0.6 });
+
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.42, 1.1, 7), mat);
+    body.position.y = 0.85; body.castShadow = true; group.add(body);
+
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), mat);
+    head.position.y = 1.62; head.castShadow = true; group.add(head);
+
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff }), pupMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+    const lEye = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), eyeMat); lEye.position.set(-0.12, 1.66, -0.26);
+    const lPup = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 6), pupMat); lPup.position.set(-0.14, 1.67, -0.33);
+    const rEye = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 6), eyeMat); rEye.position.set(0.13, 1.65, -0.25);
+    const rPup = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 6), pupMat); rPup.position.set(0.11, 1.63, -0.33);
+    group.add(lEye, lPup, rEye, rPup);
+
+    const armGeo = new THREE.CylinderGeometry(0.08, 0.07, 0.75, 5); armGeo.translate(0, -0.3, 0);
+    const lArm = new THREE.Mesh(armGeo, mat); lArm.position.set(-0.42, 1.32, 0); lArm.rotation.z = -0.32; group.add(lArm);
+    const rArm = new THREE.Mesh(armGeo, mat); rArm.position.set(0.42, 1.32, 0); rArm.rotation.z = 0.32; group.add(rArm);
+
+    const legGeo = new THREE.CylinderGeometry(0.11, 0.1, 0.45, 5); legGeo.translate(0, -0.2, 0);
+    const lLeg = new THREE.Mesh(legGeo, mat); lLeg.position.set(-0.18, 0.42, 0); group.add(lLeg);
+    const rLeg = new THREE.Mesh(legGeo, mat); rLeg.position.set(0.18, 0.42, 0); group.add(rLeg);
+
+    if (nameText) {
+        const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(10, 10, 300, 44);
+        ctx.font = 'bold 24px sans-serif'; ctx.fillStyle = 'white'; ctx.textAlign = 'center';
+        ctx.fillText(nameText, 160, 40);
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas) }));
+        sprite.position.y = 2.25; sprite.scale.set(2.1, 0.45, 1); group.add(sprite);
+    }
+    return { group, lArm, rArm, lLeg, rLeg, mat };
+}
+
+// --- FIXED 3D CHARACTER PREVIEW ---
+let previewScene, previewCamera, previewRenderer, previewWobbler;
+
+function updatePreviewLabel() {
+    const typedName = document.getElementById('username').value;
+    const labelEl = document.getElementById('selected-color-name');
+    if (isRainbowSecret(typedName)) {
+        labelEl.innerText = "RAINBOW WOBBLER";
+        labelEl.style.color = "#ffca28";
+    } else {
+        labelEl.innerText = selectedColorLabel + " Wobbler";
+        labelEl.style.color = "#cbd5e0";
+        if (previewWobbler) previewWobbler.mat.color.set(myColor);
+    }
+}
+document.getElementById('username').addEventListener('input', updatePreviewLabel);
+
+function initCharacterPreview() {
+    const container = document.getElementById('preview-container');
+    const w = container.clientWidth || 320;
+    const h = container.clientHeight || 220;
+
+    previewScene = new THREE.Scene();
+    previewCamera = new THREE.PerspectiveCamera(42, w / h, 0.1, 50);
+    previewCamera.position.set(0, 1.35, -3.5);
+    previewCamera.lookAt(0, 1.0, 0);
+
+    previewRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    previewRenderer.setPixelRatio(window.devicePixelRatio);
+    previewRenderer.setSize(w, h);
+    container.insertBefore(previewRenderer.domElement, container.firstChild);
+
+    previewScene.add(new THREE.AmbientLight(0xffffff, 0.65));
+    const pDir = new THREE.DirectionalLight(0xffffff, 0.9);
+    pDir.position.set(-3, 5, -4);
+    previewScene.add(pDir);
+
+    const ped = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.85, 0.95, 0.2, 12),
+        new THREE.MeshStandardMaterial({ color: 0x4a5568, flatShading: true })
+    );
+    ped.position.y = -0.1;
+    previewScene.add(ped);
+
+    previewWobbler = createWobblerMesh(myColor, null);
+    previewScene.add(previewWobbler.group);
+
+    function animatePreview() {
+        if (inGame) return;
+        requestAnimationFrame(animatePreview);
+
+        // Resize canvas if container laid out after initial call
+        const cw = container.clientWidth, ch = container.clientHeight;
+        if (cw > 0 && ch > 0 && (previewRenderer.domElement.width !== cw || previewRenderer.domElement.height !== ch)) {
+            previewCamera.aspect = cw / ch;
+            previewCamera.updateProjectionMatrix();
+            previewRenderer.setSize(cw, ch, false);
+        }
+
+        const now = performance.now(), t = now * 0.002;
+        if (isRainbowSecret(document.getElementById('username').value)) {
+            previewWobbler.mat.color.setHSL((now * 0.00035) % 1, 0.9, 0.55);
+        }
+        previewWobbler.group.rotation.y = Math.sin(t * 0.8) * 0.7;
+        previewWobbler.group.rotation.z = Math.sin(t * 2) * 0.06;
+        previewWobbler.lArm.rotation.x = Math.sin(t * 2) * 0.35;
+        previewWobbler.rArm.rotation.x = -Math.sin(t * 2) * 0.35;
+        previewRenderer.render(previewScene, previewCamera);
+    }
+    animatePreview();
+}
+
+document.querySelectorAll('.color-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('.color-btn').forEach(b => b.classList.remove('selected'));
+        btn.classList.add('selected');
+        myColor = btn.dataset.color;
+        selectedColorLabel = btn.dataset.name;
+        updatePreviewLabel();
+    });
+});
+
+// --- MAIN 3D WORLD ---
+let scene, camera, renderer, colliders = [];
+let playerGroup, leftArm, rightArm, leftLeg, rightLeg, playerMat;
+let playerPos = new THREE.Vector3(0, 1, 15), playerVel = new THREE.Vector3(0, 0, 0);
+let yaw = 0, pitch = 0.2, charYaw = 0, onGround = false, keys = {}, walkTime = 0;
+
+function spawnRemotePlayer(id, name, color, score = 0) {
+    if (remotePlayers[id]) return;
+    const w = createWobblerMesh(color, name);
+    scene.add(w.group);
+    remotePlayers[id] = {
+        name, color, score, mesh: w.group, lArm: w.lArm, rArm: w.rArm, lLeg: w.lLeg, rLeg: w.rLeg, mat: w.mat,
+        isRainbow: isRainbowSecret(name), targetPos: new THREE.Vector3(0, 0, 15), targetRot: 0, isMoving: false, phase: 0
+    };
+}
+
+function addBox(w, h, d, x, y, z, color, col = true) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.7 }));
+    m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    if (col) colliders.push({ minX: x - w/2, maxX: x + w/2, minY: y - h/2, maxY: y + h/2, minZ: z - d/2, maxZ: z + d/2 });
+}
+
+function addCyl(rt, rb, h, x, y, z, color, col = true, segs = 8) {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, segs), new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.65 }));
+    m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    if (col) { const r = Math.max(rt, rb); colliders.push({ minX: x - r, maxX: x + r, minY: y - h/2, maxY: y + h/2, minZ: z - r, maxZ: z + r }); }
+}
+
+function buildGiantKitchen() {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0,0,512,512);
+    ctx.fillStyle = '#2d3748'; ctx.fillRect(0,0,256,256); ctx.fillRect(256,256,256,256);
+    const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(18, 18);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(180, 180), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }));
+    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+    addBox(180, 90, 2, 0, 45, -90, 0xfff5e4); addBox(180, 90, 2, 0, 45, 90, 0xfff5e4);
+    addBox(2, 90, 180, -90, 45, 0, 0xfae8c8); addBox(2, 90, 180, 90, 45, 0, 0xfae8c8);
+
+    // Island & Props
+    addBox(38, 18, 24, 0, 9, -15, 0x4a5568); addBox(40, 1.5, 26, 0, 18.75, -15, 0xf7fafc);
+    addBox(6, 3, 5, -10, 21, -14, 0xf6e05e); addCyl(2.4, 2.2, 5.5, 11, 22.25, -18, 0xe53e3e);
+    addBox(10, 0.6, 7, 0, 19.8, -11, 0xd69e2e); addBox(3, 1.5, 1.5, 1, 20.85, -11, 0xfefcbf);
+    addBox(7, 3.8, 4.2, -11, 21.4, -21, 0xb7791f); addCyl(4.2, 2.5, 2.4, 11, 20.7, -9, 0xedf2f7);
+
+    // Island Parkour
+    addBox(5.5, 3.2, 5.5, -24, 1.6, -2, 0xcbd5e0); addBox(5.5, 6.4, 5.5, -25, 3.2, -8, 0xdd6b20);
+    addCyl(3.0, 3.0, 9.6, -25, 4.8, -14, 0x3182ce); addBox(5.5, 12.8, 5.5, -25, 6.4, -20, 0x38a169);
+    addBox(5.5, 16.0, 5.5, -24, 8.0, -26, 0xd69e2e);
+
+    // Table & Chair
+    addBox(32, 1.5, 22, 42, 16, 22, 0x8b5a2b);
+    addBox(2, 16, 2, 28, 8, 13, 0x6b4226); addBox(2, 16, 2, 56, 8, 13, 0x6b4226);
+    addBox(2, 16, 2, 28, 8, 31, 0x6b4226); addBox(2, 16, 2, 56, 8, 31, 0x6b4226);
+    addBox(4.5, 9, 4.5, 36, 21.25, 18, 0xebf8ff); addCyl(3.2, 3.2, 6.5, 48, 20, 25, 0xed8936);
+    addBox(10, 1, 10, 23, 9, 22, 0xa0522d); addBox(1, 12, 10, 18.5, 15, 22, 0xa0522d);
+    addBox(4.5, 3.2, 4.5, 21, 1.6, 14, 0xdd6b20); addBox(4.5, 6.4, 4.5, 23, 3.2, 15.5, 0xecc94b);
+    addBox(3.5, 3.6, 3.5, 26.5, 11.3, 22, 0xcbd5e0);
+
+    // Fridge & Back Counter
+    addBox(24, 52, 22, -60, 26, -65, 0xedf2f7);
+    addBox(110, 18, 20, 15, 9, -78, 0x2d3748); addBox(110, 1.5, 21, 15, 18.75, -78, 0xe2e8f0);
+    addBox(14, 8.5, 9, -28, 23.75, -78, 0x1a202c); addCyl(2.4, 1.8, 6.5, -15, 26.25, -76, 0x90cdf4);
+    addBox(16, 1.2, 12, 26, 19.2, -77, 0x718096); addBox(12, 1.2, 9, 46, 20.1, -77, 0x48bb78);
+
+    // Counter Steps & Fridge Magnets
+    for (let i = 0; i < 5; i++) addBox(6, 3.2 * (i + 1), 6, -38, 1.6 * (i + 1), -42 - i * 6, [0xcbd5e0, 0xdd6b20, 0x3182ce, 0x38a169, 0xd69e2e][i]);
+    for (let i = 1; i <= 10; i++) addBox(4.5, 1.0, 4.5, -46.2, 19.0 + i * 3.1, -75 + (i % 2 === 0 ? 4 : -4), [0xe53e3e, 0xed8936, 0xecc94b, 0x38a169, 0x3182ce, 0x9f7aea][i % 6]);
+
+    // Floor Foods
+    addCyl(4.5, 4.5, 2, 15, 1, 35, 0xed64a6);
+    addBox(8, 4, 3, -25, 2, 30, 0x48bb78);
+    addBox(8, 1, 9, -8, 0.5, 42, 0xf6e05e);
+}
+
+function init3DWorld() {
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.Fog(0xdbeafe, 45, 190);
+    camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 300);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 0.75));
+    const dir = new THREE.DirectionalLight(0xfffbeb, 0.9);
+    dir.position.set(30, 75, 40); dir.castShadow = true;
+    dir.shadow.camera.left = -90; dir.shadow.camera.right = 90; dir.shadow.camera.top = 90; dir.shadow.camera.bottom = -90;
+    scene.add(dir);
+
+    buildGiantKitchen();
+
+    renderer.domElement.addEventListener('click', () => { if (inGame && document.activeElement !== chatInput) renderer.domElement.requestPointerLock(); });
+    document.addEventListener('mousemove', (e) => {
+        if (inGame && document.pointerLockElement === renderer.domElement) {
+            yaw -= e.movementX * 0.0025;
+            pitch = Math.max(-0.6, Math.min(1.1, pitch + e.movementY * 0.0025));
+        }
+    });
+    window.addEventListener('keydown', (e) => { if (inGame && document.activeElement !== chatInput) keys[e.code] = true; });
+    window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+    window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+    animate();
+}
+
+function enterGame(roomCode) {
+    inGame = true;
+    document.getElementById('title-screen').style.display = 'none';
+    document.getElementById('hud').style.display = 'block';
+    document.getElementById('display-room').innerText = roomCode;
+
+    const w = createWobblerMesh(myColor, null);
+    playerGroup = w.group; leftArm = w.lArm; rightArm = w.rArm; leftLeg = w.lLeg; rightLeg = w.rLeg; playerMat = w.mat;
+    scene.add(playerGroup);
+    updateLeaderboard();
+    startMasterMinigameLoop();
+
+    setInterval(() => {
+        const moving = keys['KeyW'] || keys['KeyS'] || keys['KeyA'] || keys['KeyD'];
+        broadcast({ type: 'move', x: playerPos.x, y: playerPos.y, z: playerPos.z, ry: charYaw, moving: !!moving });
+    }, 50);
+}
+
+function resolveCollisions(pos, vel) {
+    const r = 0.45, h = 1.8; onGround = false;
+    if (pos.y <= 0) { pos.y = 0; vel.y = 0; onGround = true; }
+    for (let b of colliders) {
+        if (pos.x + r > b.minX && pos.x - r < b.maxX && pos.z + r > b.minZ && pos.z - r < b.maxZ && pos.y + h > b.minY && pos.y < b.maxY) {
+            const oT = b.maxY - pos.y, oB = (pos.y + h) - b.minY, oL = (pos.x + r) - b.minX, oR = b.maxX - (pos.x - r), oF = (pos.z + r) - b.minZ, oBk = b.maxZ - (pos.z - r);
+            const min = Math.min(oT, oB, oL, oR, oF, oBk);
+            if (min === oT && vel.y <= 0) { pos.y = b.maxY; vel.y = 0; onGround = true; }
+            else if (min === oB && vel.y > 0) { pos.y = b.minY - h; vel.y = 0; }
+            else if (min === oL) pos.x = b.minX - r; else if (min === oR) pos.x = b.maxX + r;
+            else if (min === oF) pos.z = b.minZ - r; else if (min === oBk) pos.z = b.maxZ + r;
+        }
+    }
+}
+
+function lerpAngle(a, b, t) {
+    let diff = b - a;
+    while (diff < -Math.PI) diff += Math.PI * 2; while (diff > Math.PI) diff -= Math.PI * 2;
+    return a + diff * t;
+}
+
+const clock = new THREE.Clock();
+function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05), now = performance.now();
+
+    if (!inGame) {
+        const t = now * 0.00025;
+        camera.position.set(Math.sin(t) * 55, 28, Math.cos(t) * 55); camera.lookAt(0, 12, -15);
+        renderer.render(scene, camera); return;
+    }
+
+    if (isRainbowSecret(myName) && playerMat) playerMat.color.setHSL((now * 0.00035) % 1, 0.9, 0.55);
+
+    if (activeMinigame === 'crumbs') {
+        crumbs.forEach(c => {
+            if (!c.active) return;
+            c.mesh.rotation.y += dt * 2.5; c.mesh.position.y = c.y + Math.sin(now * 0.004 + c.id) * 0.25;
+            const dx = playerPos.x - c.x, dy = (playerPos.y + 0.9) - c.y, dz = playerPos.z - c.z;
+            if ((dx * dx + dy * dy + dz * dz) < 2.6) {
+                c.active = false; c.mesh.visible = false; addScore(10); broadcast({ type: 'crumb_taken', id: c.id });
+            }
+        });
+    } else if (activeMinigame === 'koth' && kothRingMesh) {
+        kothRingMesh.rotation.y += dt;
+    } else if (activeMinigame === 'lava' && lavaMesh) {
+        if (isHost) { lavaHeight = Math.min(20.5, lavaHeight + dt * 0.45); broadcast({ type: 'lava_sync', height: lavaHeight }); }
+        lavaMesh.position.y = lavaHeight;
+        if (lavaAlive && playerPos.y < lavaHeight - 0.1) {
+            lavaAlive = false; addChatMessage("System", "You touched the lava! Spectating...", "#fc8181");
+        }
+    }
+
+    let fwd = (keys['KeyW'] ? 1 : 0) - (keys['KeyS'] ? 1 : 0), rgt = (keys['KeyD'] ? 1 : 0) - (keys['KeyA'] ? 1 : 0);
+    const moveDir = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)).multiplyScalar(fwd).addScaledVector(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), rgt);
+    const isMoving = moveDir.lengthSq() > 0;
+    if (isMoving) { moveDir.normalize(); charYaw = lerpAngle(charYaw, Math.atan2(-moveDir.x, -moveDir.z), Math.min(1, dt * 16)); }
+
+    playerVel.x = moveDir.x * 11; playerVel.z = moveDir.z * 11;
+    if (keys['Space'] && onGround) { playerVel.y = 16; onGround = false; }
+    playerVel.y -= 35 * dt; playerPos.addScaledVector(playerVel, dt); resolveCollisions(playerPos, playerVel);
+
+    playerGroup.position.copy(playerPos); playerGroup.rotation.y = charYaw;
+    if (isMoving) {
+        walkTime += dt * 16; playerGroup.rotation.z = Math.sin(walkTime) * 0.18;
+        leftArm.rotation.x = Math.sin(walkTime) * 0.95; rightArm.rotation.x = -Math.sin(walkTime) * 0.95;
+        leftLeg.rotation.x = -Math.sin(walkTime) * 0.85; rightLeg.rotation.x = Math.sin(walkTime) * 0.85;
+    } else {
+        walkTime += dt * 3; playerGroup.rotation.z = Math.sin(walkTime) * 0.04;
+        leftArm.rotation.x = rightArm.rotation.x = leftLeg.rotation.x = rightLeg.rotation.x = 0;
+    }
+
+    camera.position.set(playerPos.x + Math.sin(yaw) * Math.cos(pitch) * 5.5, Math.max(0.4, playerPos.y + 2.6 + Math.sin(pitch) * 5.5), playerPos.z + Math.cos(yaw) * Math.cos(pitch) * 5.5);
+    camera.lookAt(playerPos.x, playerPos.y + 1.4, playerPos.z);
+
+    Object.values(remotePlayers).forEach(rp => {
+        rp.mesh.position.lerp(rp.targetPos, 0.25); rp.mesh.rotation.y = lerpAngle(rp.mesh.rotation.y, rp.targetRot, 0.25);
+        if (rp.isRainbow && rp.mat) rp.mat.color.setHSL((now * 0.00035) % 1, 0.9, 0.55);
+        if (rp.isMoving) {
+            rp.phase += dt * 16; rp.mesh.rotation.z = Math.sin(rp.phase) * 0.18;
+            rp.lArm.rotation.x = Math.sin(rp.phase) * 0.95; rp.rArm.rotation.x = -Math.sin(rp.phase) * 0.95;
+            rp.lLeg.rotation.x = -Math.sin(rp.phase) * 0.85; rp.rLeg.rotation.x = Math.sin(rp.phase) * 0.85;
+        } else {
+            rp.phase += dt * 3; rp.mesh.rotation.z = Math.sin(rp.phase) * 0.04;
+            rp.lArm.rotation.x = rp.rArm.rotation.x = rp.lLeg.rotation.x = rp.rLeg.rotation.x = 0;
+        }
+    });
+
+    renderer.render(scene, camera);
+}
+
+init3DWorld();
+window.addEventListener('DOMContentLoaded', initCharacterPreview);
+if (document.readyState !== 'loading') initCharacterPreview();
+</script>
+</body>
+</html>
