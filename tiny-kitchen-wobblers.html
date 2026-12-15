@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tiny Kitchen Wobblers - 3D Multiplayer</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+  body { overflow: hidden; background: #141824; user-select: none; }
+  #game-container { position: fixed; inset: 0; }
+
+  #menu {
+    position: fixed; inset: 0; background: rgba(12, 16, 26, 0.78);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    color: white; z-index: 100; backdrop-filter: blur(5px);
+  }
+  .panel {
+    background: #22283a; padding: 28px; border-radius: 18px; width: 430px;
+    box-shadow: 0 20px 45px rgba(0,0,0,0.6); border: 1px solid #3c4663;
+    text-align: center;
+  }
+  h1 { font-size: 25px; margin-bottom: 6px; color: #ffce54; }
+  p.sub { font-size: 13px; color: #aab2c8; margin-bottom: 16px; }
+
+  .preview-box {
+    background: radial-gradient(circle at center, #333c54 0%, #1a1f2e 100%);
+    border-radius: 12px; border: 1px solid #3c4663;
+    height: 150px; margin-bottom: 14px; position: relative; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  #preview-label {
+    position: absolute; bottom: 8px; font-size: 12px; font-weight: bold;
+    letter-spacing: 1px; text-transform: uppercase; color: #fff;
+    background: rgba(0,0,0,0.45); padding: 3px 10px; border-radius: 10px;
+  }
+
+  .character-selector {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px;
+  }
+  .char-card {
+    background: #1a1f2e; border: 2px solid #363f57; border-radius: 12px;
+    padding: 10px 6px; cursor: pointer; transition: transform 0.15s, border-color 0.15s, background 0.15s;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+  }
+  .char-card:hover { transform: translateY(-2px); border-color: #6b7aa1; }
+  .char-card.selected {
+    border-color: #ffce54; background: #2c354d;
+    box-shadow: 0 0 15px rgba(255, 206, 84, 0.3);
+  }
+  .swatch { width: 32px; height: 32px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.7); }
+  .char-name { font-size: 12px; font-weight: bold; color: #e6e9f0; }
+
+  input[type="text"] {
+    width: 100%; padding: 10px 14px; border-radius: 8px; border: 1px solid #434d6b;
+    background: #181c28; color: white; margin-bottom: 12px; font-size: 14px;
+  }
+  button.action-btn {
+    width: 100%; padding: 12px; border: none; border-radius: 8px; font-weight: bold;
+    font-size: 15px; cursor: pointer; margin-bottom: 10px; transition: opacity 0.2s;
+  }
+  button.action-btn:hover { opacity: 0.92; }
+  .btn-host { background: #48cfad; color: #111; }
+  .btn-join { background: #5d9cec; color: white; }
+
+  #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
+  #top-bar {
+    position: absolute; top: 15px; left: 15px; display: flex; gap: 10px; align-items: center;
+    pointer-events: auto;
+  }
+  .hud-pill {
+    background: rgba(20, 25, 35, 0.82); color: white; padding: 8px 14px;
+    border-radius: 20px; font-size: 13px; border: 1px solid rgba(255,255,255,0.15);
+    display: flex; align-items: center; gap: 8px;
+  }
+  #mic-btn {
+    background: #ed5565; color: white; border: none; padding: 8px 14px;
+    border-radius: 20px; font-weight: bold; cursor: pointer; font-size: 13px;
+  }
+  #mic-btn.active { background: #48cfad; color: #111; }
+  #copy-id-btn {
+    background: #ffce54; color: #111; border: none; padding: 4px 10px;
+    border-radius: 12px; font-weight: bold; cursor: pointer; font-size: 12px;
+  }
+
+  #crosshair {
+    position: absolute; top: 50%; left: 50%; width: 6px; height: 6px;
+    background: rgba(255,255,255,0.75); border-radius: 50%; transform: translate(-50%, -50%);
+  }
+
+  #chat-box {
+    position: absolute; bottom: 15px; left: 15px; width: 320px;
+    pointer-events: auto; display: flex; flex-direction: column;
+  }
+  #chat-messages {
+    height: 160px; overflow-y: auto; background: rgba(15, 20, 30, 0.68);
+    border-radius: 10px 10px 0 0; padding: 10px; color: white; font-size: 13px;
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  #chat-input {
+    width: 100%; padding: 10px; border: none; border-radius: 0 0 10px 10px;
+    background: rgba(30, 38, 56, 0.92); color: white; font-size: 13px; outline: none;
+  }
+  .controls-hint {
+    position: absolute; bottom: 15px; right: 15px; background: rgba(15, 20, 30, 0.68);
+    color: #ccc; padding: 10px 14px; border-radius: 10px; font-size: 12px; line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+
+<div id="game-container"></div>
+
+<div id="menu">
+  <div class="panel">
+    <h1>Tiny Kitchen Wobblers</h1>
+    <p class="sub">Choose your Wobbler character before entering the kitchen</p>
+
+    <div class="preview-box" id="preview-box">
+      <div id="preview-label">Red Wobbler Selected</div>
+    </div>
+
+    <div class="character-selector">
+      <div class="char-card selected" data-color="#e74c3c" data-label="Red Wobbler">
+        <div class="swatch" style="background:#e74c3c;"></div>
+        <span class="char-name">Red Wobbler</span>
+      </div>
+      <div class="char-card" data-color="#3498db" data-label="Blue Wobbler">
+        <div class="swatch" style="background:#3498db;"></div>
+        <span class="char-name">Blue Wobbler</span>
+      </div>
+      <div class="char-card" data-color="#2ecc71" data-label="Green Wobbler">
+        <div class="swatch" style="background:#2ecc71;"></div>
+        <span class="char-name">Green Wobbler</span>
+      </div>
+    </div>
+
+    <input type="text" id="player-name" placeholder="Enter your nickname..." maxlength="15" value="AntWobbler">
+
+    <button class="action-btn btn-host" id="host-btn">Host New Kitchen</button>
+    <div style="margin: 8px 0; font-size: 12px; color: #8892b0;">— OR JOIN A FRIEND —</div>
+    <input type="text" id="join-id-input" placeholder="Paste Host Room ID here...">
+    <button class="action-btn btn-join" id="join-btn">Join Kitchen</button>
+    <div id="status-text" style="font-size: 12px; color: #ffce54; margin-top: 8px;"></div>
+  </div>
+</div>
+
+<div id="hud">
+  <div id="top-bar">
+    <div class="hud-pill">
+      <span>Room ID: <strong id="display-room-id">...</strong></span>
+      <button id="copy-id-btn">Copy</button>
+    </div>
+    <button id="mic-btn">Enable Voice Chat</button>
+    <div class="hud-pill" id="player-count">Players: 1</div>
+  </div>
+
+  <div id="crosshair"></div>
+
+  <div id="chat-box">
+    <div id="chat-messages"></div>
+    <input type="text" id="chat-input" placeholder="Press Enter to chat...">
+  </div>
+
+  <div class="controls-hint">
+    <strong>WASD</strong>: Move &nbsp;|&nbsp; <strong>Space</strong>: Jump<br>
+    <strong>Mouse</strong>: Look (Click screen to lock)<br>
+    <strong>Enter</strong>: Type in Chat
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+<script>
+let selectedColor = '#e74c3c';
+let playerName = 'AntWobbler';
+let peer = null;
+let isHost = false;
+let connections = {};
+let remotePlayers = {};
+let localStream = null;
+let micEnabled = false;
+let gameStarted = false;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xdce8f2);
+scene.fog = new THREE.Fog(0xdce8f2, 60, 280);
+
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 500);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.getElementById('game-container').appendChild(renderer.domElement);
+
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0xfff5e4, 0.85);
+dirLight.position.set(60, 140, 50);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.width = 2048;
+dirLight.shadow.mapSize.height = 2048;
+dirLight.shadow.camera.near = 10;
+dirLight.shadow.camera.far = 300;
+const d = 120;
+dirLight.shadow.camera.left = -d;
+dirLight.shadow.camera.right = d;
+dirLight.shadow.camera.top = d;
+dirLight.shadow.camera.bottom = -d;
+scene.add(dirLight);
+
+const colliders = [];
+
+function addBox(w, h, d, x, y, z, color, isCollider = true) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  if (isCollider) {
+    colliders.push({
+      minX: x - w / 2, maxX: x + w / 2,
+      minY: y - h / 2, maxY: y + h / 2,
+      minZ: z - d / 2, maxZ: z + d / 2
+    });
+  }
+  return mesh;
+}
+
+function buildKitchen() {
+  const floorGeo = new THREE.PlaneGeometry(300, 300);
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0xeae6df, roughness: 0.8 });
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  const grid = new THREE.GridHelper(300, 30, 0xb8b2a6, 0xcfc9bc);
+  grid.position.y = 0.02;
+  scene.add(grid);
+
+  addBox(300, 150, 4, 0, 75, -150, 0xf5efe6, true);
+  addBox(300, 150, 4, 0, 75, 150, 0xf5efe6, true);
+  addBox(4, 150, 300, -150, 75, 0, 0xebe3d5, true);
+  addBox(4, 150, 300, 150, 75, 0, 0xebe3d5, true);
+
+  addBox(70, 32, 40, 0, 16, 0, 0x3b4d61, true);
+  addBox(74, 2.5, 44, 0, 33.25, 0, 0xffffff, true);
+
+  addBox(220, 32, 35, 0, 16, -130, 0x2c3a47, true);
+  addBox(222, 2.5, 37, 0, 33.25, -130, 0xf8f9fa, true);
+
+  addBox(42, 95, 40, -125, 47.5, -125, 0xcfd8dc, true);
+  addBox(1.5, 30, 2, -103, 55, -112, 0x78909c, false);
+
+  addBox(14, 11, 9, -15, 40, -5, 0xd63031, true);
+  addBox(10, 1, 2, -15, 45.6, -7, 0x2d3436, false);
+  addBox(10, 1, 2, -15, 45.6, -3, 0x2d3436, false);
+
+  addBox(12, 22, 5, 18, 45.5, -8, 0xfdcb6e, true);
+
+  const mugGeo = new THREE.CylinderGeometry(4.5, 4.5, 9, 20);
+  const mugMat = new THREE.MeshStandardMaterial({ color: 0x0984e3 });
+  const mug = new THREE.Mesh(mugGeo, mugMat);
+  mug.position.set(5, 39, 10);
+  mug.castShadow = true;
+  scene.add(mug);
+  colliders.push({ minX: 0.5, maxX: 9.5, minY: 34.5, maxY: 43.5, minZ: 5.5, maxZ: 14.5 });
+
+  addBox(60, 2, 45, 85, 28, 40, 0x8d5524, true);
+  addBox(4, 28, 4, 58, 14, 20, 0x5c3716, true);
+  addBox(4, 28, 4, 112, 14, 20, 0x5c3716, true);
+  addBox(4, 28, 4, 58, 14, 60, 0x5c3716, true);
+  addBox(4, 28, 4, 112, 14, 60, 0x5c3716, true);
+
+  for (let i = 0; i < 8; i++) {
+    addBox(12, 1.5, 16 - i * 1.5, -45, 0.75 + i * 1.5, 45 - i * 0.75, 0xffeaa7, true);
+  }
+
+  addBox(18, 2, 18, -45, 16, 0, 0xa0522d, true);
+  addBox(2, 16, 2, -53, 8, -8, 0x6b361d, true);
+  addBox(2, 16, 2, -37, 8, -8, 0x6b361d, true);
+  addBox(2, 16, 2, -53, 8, 8, 0x6b361d, true);
+  addBox(2, 16, 2, -37, 8, 8, 0x6b361d, true);
+
+  addBox(14, 3, 10, -40, 18.5, 0, 0xe17055, true);
+  addBox(13, 3, 9, -38, 21.5, 0, 0x00b894, true);
+  addBox(12, 3, 8, -36, 24.5, 0, 0x6c5ce7, true);
+  addBox(11, 3, 8, -35, 27.5, 0, 0xfdcb6e, true);
+  addBox(10, 3, 8, -34, 30.5, 0, 0xd63031, true);
+}
+buildKitchen();
+
+function createWobbler(colorHex) {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.5, flatShading: true });
+  const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+
+  const torsoGeo = new THREE.CylinderGeometry(0.28, 0.35, 0.85, 7);
+  const torso = new THREE.Mesh(torsoGeo, bodyMat);
+  torso.position.y = 0.85;
+  torso.castShadow = true;
+  group.add(torso);
+
+  const headGeo = new THREE.DodecahedronGeometry(0.32, 0);
+  const head = new THREE.Mesh(headGeo, bodyMat);
+  head.position.y = 0.68;
+  head.castShadow = true;
+  torso.add(head);
+
+  const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), eyeWhiteMat);
+  leftEye.position.set(-0.12, 0.06, 0.26);
+  const leftPupil = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), pupilMat);
+  leftPupil.position.set(-0.02, 0.02, 0.06);
+  leftEye.add(leftPupil);
+  head.add(leftEye);
+
+  const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.095, 6, 6), eyeWhiteMat);
+  rightEye.position.set(0.13, 0.02, 0.25);
+  const rightPupil = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 6), pupilMat);
+  rightPupil.position.set(0.02, -0.02, 0.07);
+  rightEye.add(rightPupil);
+  head.add(rightEye);
+
+  const armGeo = new THREE.CylinderGeometry(0.07, 0.06, 0.65, 5);
+  const leftArm = new THREE.Mesh(armGeo, bodyMat);
+  leftArm.position.set(-0.42, 0.15, 0);
+  leftArm.rotation.z = 0.25;
+  torso.add(leftArm);
+
+  const rightArm = new THREE.Mesh(armGeo, bodyMat);
+  rightArm.position.set(0.42, 0.15, 0);
+  rightArm.rotation.z = -0.25;
+  torso.add(rightArm);
+
+  const legGeo = new THREE.CylinderGeometry(0.09, 0.07, 0.55, 5);
+  const leftLeg = new THREE.Mesh(legGeo, bodyMat);
+  leftLeg.position.set(-0.16, 0.28, 0);
+  group.add(leftLeg);
+
+  const rightLeg = new THREE.Mesh(legGeo, bodyMat);
+  rightLeg.position.set(0.16, 0.28, 0);
+  group.add(rightLeg);
+
+  return { group, torso, head, leftArm, rightArm, leftLeg, rightLeg, bodyMat };
+}
+
+// 3D Live Preview Character in the Pre-Game Character Selector
+const previewScene = new THREE.Scene();
+const previewCam = new THREE.PerspectiveCamera(45, 370 / 150, 0.1, 20);
+previewCam.position.set(0, 1.2, 3.1);
+previewCam.lookAt(0, 1.0, 0);
+
+const previewRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+previewRenderer.setSize(370, 150);
+document.getElementById('preview-box').prepend(previewRenderer.domElement);
+
+const pAmbient = new THREE.AmbientLight(0xffffff, 0.8);
+previewScene.add(pAmbient);
+const pDir = new THREE.DirectionalLight(0xffffff, 0.9);
+pDir.position.set(2, 4, 3);
+previewScene.add(pDir);
+
+const previewWobbler = createWobbler(selectedColor);
+previewScene.add(previewWobbler.group);
+
+document.querySelectorAll('.char-card').forEach(card => {
+  card.addEventListener('click', () => {
+    document.querySelectorAll('.char-card').forEach(c => c.classList.remove('selected'));
+    card.classList.add('selected');
+    selectedColor = card.dataset.color;
+    document.getElementById('preview-label').innerText = card.dataset.label + ' Selected';
+    previewWobbler.bodyMat.color.set(selectedColor);
+  });
+});
+
+document.getElementById('copy-id-btn').addEventListener('click', () => {
+  const id = document.getElementById('display-room-id').innerText;
+  navigator.clipboard.writeText(id);
+  document.getElementById('copy-id-btn').innerText = 'Copied!';
+  setTimeout(() => document.getElementById('copy-id-btn').innerText = 'Copy', 1500);
+});
+
+let localWobbler = null;
+const player = {
+  pos: new THREE.Vector3(0, 2, 45),
+  vel: new THREE.Vector3(0, 0, 0),
+  yaw: 0,
+  pitch: 0.2,
+  onGround: false,
+  walkTime: 0
+};
+
+const keys = {};
+window.addEventListener('keydown', e => {
+  if (document.activeElement === document.getElementById('chat-input')) return;
+  keys[e.code] = true;
+  if (e.code === 'Enter' && gameStarted) {
+    document.getElementById('chat-input').focus();
+  }
+});
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+renderer.domElement.addEventListener('click', () => {
+  if (gameStarted) {
+    renderer.domElement.requestPointerLock();
+  }
+});
+
+document.addEventListener('mousemove', e => {
+  if (document.pointerLockElement === renderer.domElement) {
+    player.yaw -= e.movementX * 0.003;
+    player.pitch = Math.max(-0.5, Math.min(1.1, player.pitch + e.movementY * 0.003));
+  }
+});
+
+function startGame(hostMode, targetRoomId = null) {
+  playerName = document.getElementById('player-name').value.trim() || 'AntWobbler';
+  isHost = hostMode;
+  document.getElementById('status-text').innerText = 'Connecting to network...';
+
+  localWobbler = createWobbler(selectedColor);
+  scene.add(localWobbler.group);
+
+  peer = new Peer();
+
+  peer.on('open', id => {
+    gameStarted = true;
+    document.getElementById('menu').style.display = 'none';
+    document.getElementById('hud').style.display = 'block';
+    document.getElementById('display-room-id').innerText = isHost ? id : targetRoomId;
+    addChatMessage('System', `Welcome to the Giant Kitchen, ${playerName}!`);
+
+    if (!isHost && targetRoomId) {
+      const conn = peer.connect(targetRoomId);
+      setupConnection(conn);
+    }
+  });
+
+  peer.on('connection', conn => {
+    setupConnection(conn);
+  });
+
+  peer.on('call', call => {
+    call.answer(localStream || undefined);
+    call.on('stream', remoteStream => {
+      playRemoteAudio(call.peer, remoteStream);
+    });
+  });
+
+  peer.on('error', err => {
+    document.getElementById('status-text').innerText = 'Connection Error: ' + err.type;
+  });
+}
+
+function setupConnection(conn) {
+  conn.on('open', () => {
+    connections[conn.peer] = conn;
+    updatePlayerCount();
+    conn.send({ type: 'intro', name: playerName, color: selectedColor });
+
+    if (localStream) {
+      const call = peer.call(conn.peer, localStream);
+      call.on('stream', s => playRemoteAudio(conn.peer, s));
+    }
+  });
+
+  conn.on('data', data => {
+    if (data.type === 'intro') {
+      if (!remotePlayers[conn.peer]) {
+        const wob = createWobbler(data.color);
+        scene.add(wob.group);
+        remotePlayers[conn.peer] = {
+          ...wob,
+          name: data.name,
+          color: data.color,
+          targetPos: new THREE.Vector3(0, 2, 45),
+          targetYaw: 0,
+          walkTime: 0,
+          moving: false
+        };
+        addChatMessage('System', `${data.name} joined the kitchen!`);
+      }
+      if (isHost) {
+        const peerIds = Object.keys(connections).filter(id => id !== conn.peer);
+        conn.send({ type: 'peer-list', peers: peerIds });
+      }
+    } else if (data.type === 'peer-list') {
+      data.peers.forEach(pid => {
+        if (!connections[pid] && pid !== peer.id) {
+          const newConn = peer.connect(pid);
+          setupConnection(newConn);
+        }
+      });
+    } else if (data.type === 'move') {
+      const rp = remotePlayers[conn.peer];
+      if (rp) {
+        rp.targetPos.set(data.x, data.y, data.z);
+        rp.targetYaw = data.yaw;
+        rp.moving = data.moving;
+      }
+    } else if (data.type === 'chat') {
+      addChatMessage(data.name, data.text, data.color);
+    }
+  });
+
+  conn.on('close', () => {
+    if (remotePlayers[conn.peer]) {
+      addChatMessage('System', `${remotePlayers[conn.peer].name} left.`);
+      scene.remove(remotePlayers[conn.peer].group);
+      delete remotePlayers[conn.peer];
+    }
+    delete connections[conn.peer];
+    updatePlayerCount();
+  });
+}
+
+function updatePlayerCount() {
+  document.getElementById('player-count').innerText = 'Players: ' + (Object.keys(connections).length + 1);
+}
+
+document.getElementById('mic-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('mic-btn');
+  if (!micEnabled) {
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      micEnabled = true;
+      btn.classList.add('active');
+      btn.innerText = 'Voice Chat ON';
+      addChatMessage('System', 'Microphone connected.');
+      Object.keys(connections).forEach(pid => {
+        const call = peer.call(pid, localStream);
+        call.on('stream', s => playRemoteAudio(pid, s));
+      });
+    } catch (err) {
+      addChatMessage('System', 'Mic access denied or unavailable.');
+    }
+  } else {
+    if (localStream) localStream.getTracks().forEach(t => t.stop());
+    localStream = null;
+    micEnabled = false;
+    btn.classList.remove('active');
+    btn.innerText = 'Enable Voice Chat';
+  }
+});
+
+function playRemoteAudio(peerId, stream) {
+  let audio = document.getElementById('audio-' + peerId);
+  if (!audio) {
+    audio = document.createElement('audio');
+    audio.id = 'audio-' + peerId;
+    audio.autoplay = true;
+    document.body.appendChild(audio);
+  }
+  audio.srcObject = stream;
+}
+
+const chatInput = document.getElementById('chat-input');
+chatInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    const text = chatInput.value.trim();
+    if (text) {
+      addChatMessage(playerName, text, selectedColor);
+      broadcast({ type: 'chat', name: playerName, text, color: selectedColor });
+      chatInput.value = '';
+    }
+    chatInput.blur();
+  }
+});
+
+function addChatMessage(sender, text, color = '#ffce54') {
+  const box = document.getElementById('chat-messages');
+  const div = document.createElement('div');
+  div.innerHTML = `<strong style="color:${color}">${sender}:</strong> ${text.replace(/</g, "&lt;")}`;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+function broadcast(msg) {
+  Object.values(connections).forEach(conn => {
+    if (conn.open) conn.send(msg);
+  });
+}
+
+document.getElementById('host-btn').addEventListener('click', () => startGame(true));
+document.getElementById('join-btn').addEventListener('click', () => {
+  const id = document.getElementById('join-id-input').value.trim();
+  if (id) startGame(false, id);
+});
+
+const clock = new THREE.Clock();
+let netTick = 0;
+
+function animateWobbler(wob, dt, isMoving) {
+  if (wob.walkTime === undefined) wob.walkTime = 0;
+  if (isMoving) {
+    wob.walkTime += dt * 14;
+    wob.torso.rotation.z = Math.sin(wob.walkTime) * 0.18;
+    wob.torso.rotation.x = Math.cos(wob.walkTime * 2) * 0.08 + 0.1;
+    wob.head.rotation.z = -Math.sin(wob.walkTime) * 0.25;
+    wob.leftLeg.rotation.x = Math.sin(wob.walkTime) * 0.7;
+    wob.rightLeg.rotation.x = -Math.sin(wob.walkTime) * 0.7;
+    wob.leftArm.rotation.x = -Math.sin(wob.walkTime) * 0.6;
+    wob.rightArm.rotation.x = Math.sin(wob.walkTime) * 0.6;
+  } else {
+    wob.walkTime += dt * 3;
+    wob.torso.rotation.z = Math.sin(wob.walkTime) * 0.05;
+    wob.torso.rotation.x = 0;
+    wob.head.rotation.z = Math.cos(wob.walkTime) * 0.07;
+    wob.leftLeg.rotation.x *= 0.85;
+    wob.rightLeg.rotation.x *= 0.85;
+    wob.leftArm.rotation.x *= 0.85;
+    wob.rightArm.rotation.x *= 0.85;
+  }
+}
+
+function checkCollisions(pos, radius = 0.4, height = 1.8) {
+  player.onGround = false;
+  if (pos.y <= 0) {
+    pos.y = 0;
+    player.vel.y = 0;
+    player.onGround = true;
+  }
+
+  for (const b of colliders) {
+    if (pos.x + radius > b.minX && pos.x - radius < b.maxX &&
+        pos.z + radius > b.minZ && pos.z - radius < b.maxZ &&
+        pos.y + height > b.minY && pos.y < b.maxY) {
+
+      const prevY = pos.y - player.vel.y * 0.016;
+      if (prevY >= b.maxY - 0.35 && player.vel.y <= 0) {
+        pos.y = b.maxY;
+        player.vel.y = 0;
+        player.onGround = true;
+      } else {
+        const overlapLeft = (pos.x + radius) - b.minX;
+        const overlapRight = b.maxX - (pos.x - radius);
+        const overlapFront = (pos.z + radius) - b.minZ;
+        const overlapBack = b.maxZ - (pos.z - radius);
+        const minOverlap = Math.min(overlapLeft, overlapRight, overlapFront, overlapBack);
+
+        if (minOverlap === overlapLeft) pos.x = b.minX - radius;
+        else if (minOverlap === overlapRight) pos.x = b.maxX + radius;
+        else if (minOverlap === overlapFront) pos.z = b.minZ - radius;
+        else if (minOverlap === overlapBack) pos.z = b.maxZ + radius;
+      }
+    }
+  }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if (!gameStarted) {
+    previewWobbler.group.rotation.y += dt * 1.4;
+    animateWobbler(previewWobbler, dt, false);
+    previewRenderer.render(previewScene, previewCam);
+
+    const t = performance.now() * 0.0002;
+    camera.position.set(Math.sin(t) * 65, 42, Math.cos(t) * 65);
+    camera.lookAt(0, 22, 0);
+    renderer.render(scene, camera);
+    return;
+  }
+
+  if (localWobbler) {
+    let moveX = 0, moveZ = 0;
+    if (keys['KeyW']) moveZ -= 1;
+    if (keys['KeyS']) moveZ += 1;
+    if (keys['KeyA']) moveX -= 1;
+    if (keys['KeyD']) moveX += 1;
+
+    const isMoving = moveX !== 0 || moveZ !== 0;
+    const speed = 11;
+
+    if (isMoving) {
+      const angle = Math.atan2(moveX, moveZ) + player.yaw;
+      player.vel.x = Math.sin(angle) * speed;
+      player.vel.z = Math.cos(angle) * speed;
+      localWobbler.group.rotation.y = angle;
+    } else {
+      player.vel.x *= 0.8;
+      player.vel.z *= 0.8;
+    }
+
+    if (keys['Space'] && player.onGround) {
+      player.vel.y = 13;
+      player.onGround = false;
+    }
+
+    player.vel.y -= 30 * dt;
+    player.pos.addScaledVector(player.vel, dt);
+    checkCollisions(player.pos);
+
+    localWobbler.group.position.copy(player.pos);
+    animateWobbler(localWobbler, dt, isMoving);
+
+    const camDist = 5.5;
+    const camX = player.pos.x + Math.sin(player.yaw) * Math.cos(player.pitch) * camDist;
+    const camY = player.pos.y + 1.8 + Math.sin(player.pitch) * camDist;
+    const camZ = player.pos.z + Math.cos(player.yaw) * Math.cos(player.pitch) * camDist;
+    camera.position.set(camX, Math.max(0.5, camY), camZ);
+    camera.lookAt(player.pos.x, player.pos.y + 1.3, player.pos.z);
+
+    netTick += dt;
+    if (netTick > 0.05) {
+      netTick = 0;
+      broadcast({
+        type: 'move',
+        x: player.pos.x,
+        y: player.pos.y,
+        z: player.pos.z,
+        yaw: localWobbler.group.rotation.y,
+        moving: isMoving
+      });
+    }
+  }
+
+  Object.values(remotePlayers).forEach(rp => {
+    rp.group.position.lerp(rp.targetPos, 0.25);
+    rp.group.rotation.y = rp.targetYaw;
+    animateWobbler(rp, dt, rp.moving);
+  });
+
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+animate();
+</script>
+</body>
+</html>
