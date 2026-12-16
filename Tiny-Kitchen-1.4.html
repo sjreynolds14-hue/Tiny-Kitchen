@@ -62,6 +62,7 @@
         .btn-host { background: #38a169; color: white; }
         .btn-join { background: #3182ce; color: white; }
         .btn-shop { background: #d69e2e; color: #1a202c; margin-top: 12px; }
+        .btn-music { background: #4a5568; color: white; margin-top: 8px; }
 
         #hat-shop {
             display: none; position: fixed; inset: 0; z-index: 200; padding: 20px;
@@ -94,6 +95,9 @@
         .pill { background: rgba(0,0,0,0.75); color: white; padding: 9px 16px; border-radius: 20px; font-size: 14px; pointer-events: auto; border: 1px solid rgba(255,255,255,0.2); }
         #mic-btn { width: auto; background: #e53e3e; color: white; padding: 9px 16px; border-radius: 20px; font-size: 13px; pointer-events: auto; }
         #mic-btn.active { background: #38a169; }
+        #audio-controls { display: flex; gap: 8px; pointer-events: auto; }
+        .audio-toggle { width: auto; padding: 9px 13px; border-radius: 20px; font-size: 12px; background: #4a5568; color: white; }
+        .audio-toggle[aria-pressed="false"] { background: #718096; }
 
         #minigame-hud { display: flex; flex-direction: column; align-items: center; gap: 8px; }
         #minigame-banner {
@@ -172,6 +176,7 @@
                 <input type="text" id="room-code-input" placeholder="00000000" maxlength="8" inputmode="numeric" style="text-align: center; letter-spacing: 4px; font-size: 20px;">
                 <button class="btn-join" onclick="joinGame()">Join Server</button>
                 <button class="btn-shop" onclick="openHatShop()">Hat Shop · <span id="menu-points">0</span> points</button>
+                <button id="menu-music-btn" class="btn-music" onclick="toggleMusic()" aria-pressed="true">Music: ON</button>
             </div>
             <div id="status"></div>
         </div>
@@ -209,7 +214,10 @@
                 <div id="raid-attack-callout"></div>
             </div>
         </div>
-        <button id="mic-btn" onclick="toggleMic()">Mic: OFF</button>
+        <div id="audio-controls">
+            <button id="music-btn" class="audio-toggle" onclick="toggleMusic()" aria-pressed="true">Music: ON</button>
+            <button id="mic-btn" onclick="toggleMic()">Mic: OFF</button>
+        </div>
     </div>
 
     <div id="leaderboard">
@@ -274,6 +282,176 @@ const COMBAT_MAX_HEALTH = 3, COMBAT_ATTACK_RANGE = 3.2, COMBAT_ATTACK_COOLDOWN_M
 let combatState = null, combatAttackCooldowns = {};
 const RAID_BOSS_MAX_HEALTH = 100, RAID_PLAYER_MAX_HEALTH = 3, RAID_PLAYER_DAMAGE = 8, RAID_ATTACK_RANGE = 7;
 let raidState = null, raidBossMesh = null, raidTelegraphMesh = null, raidAttackCooldowns = {}, raidLastSyncAt = 0;
+let musicContext = null, musicMaster = null, musicNoiseBuffer = null, musicScheduler = null;
+let musicEnabled = true, musicMode = 'lobby', musicStep = 0, musicNextStepAt = 0;
+
+const MUSIC_TRACKS = {
+    lobby: {
+        tempo: 82,
+        melody: [72, 76, 79, 76, 74, 77, 81, 77, 72, 76, 79, 84, 81, 79, 76, 74],
+        roots: [48, 45, 41, 43],
+        gain: 0.72
+    },
+    game: {
+        tempo: 132,
+        melody: [72, 79, 84, 79, 74, 81, 86, 81, 67, 74, 79, 74, 69, 76, 81, 76],
+        roots: [48, 45, 41, 43],
+        gain: 0.82
+    }
+};
+
+function updateMusicButtons() {
+    const label = musicEnabled ? "Music: ON" : "Music: OFF";
+    ['menu-music-btn', 'music-btn'].forEach(id => {
+        const button = document.getElementById(id);
+        if (!button) return;
+        button.innerText = label;
+        button.setAttribute('aria-pressed', String(musicEnabled));
+    });
+}
+
+function setupMusicAudio() {
+    const AudioContextType = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextType) return false;
+    if (musicContext) return true;
+    musicContext = new AudioContextType();
+    musicMaster = musicContext.createGain();
+    musicMaster.gain.value = MUSIC_TRACKS[musicMode].gain;
+    musicMaster.connect(musicContext.destination);
+    musicNoiseBuffer = musicContext.createBuffer(1, Math.floor(musicContext.sampleRate * 0.3), musicContext.sampleRate);
+    const samples = musicNoiseBuffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    return true;
+}
+
+function playMusicTone(note, startAt, duration, volume, waveform = 'sine') {
+    const oscillator = musicContext.createOscillator();
+    const envelope = musicContext.createGain();
+    oscillator.type = waveform;
+    oscillator.frequency.setValueAtTime(440 * Math.pow(2, (note - 69) / 12), startAt);
+    envelope.gain.setValueAtTime(0.0001, startAt);
+    envelope.gain.exponentialRampToValueAtTime(volume, startAt + 0.025);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+    oscillator.connect(envelope);
+    envelope.connect(musicMaster);
+    oscillator.start(startAt);
+    oscillator.stop(startAt + duration + 0.04);
+}
+
+function playMusicKick(startAt) {
+    const oscillator = musicContext.createOscillator();
+    const envelope = musicContext.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(120, startAt);
+    oscillator.frequency.exponentialRampToValueAtTime(48, startAt + 0.16);
+    envelope.gain.setValueAtTime(0.32, startAt);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.19);
+    oscillator.connect(envelope);
+    envelope.connect(musicMaster);
+    oscillator.start(startAt);
+    oscillator.stop(startAt + 0.21);
+}
+
+function playMusicNoise(startAt, volume, duration, cutoff) {
+    const source = musicContext.createBufferSource();
+    const filter = musicContext.createBiquadFilter();
+    const envelope = musicContext.createGain();
+    source.buffer = musicNoiseBuffer;
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(cutoff, startAt);
+    envelope.gain.setValueAtTime(volume, startAt);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+    source.connect(filter);
+    filter.connect(envelope);
+    envelope.connect(musicMaster);
+    source.start(startAt);
+    source.stop(startAt + duration + 0.02);
+}
+
+function scheduleMusicStep(track, startAt, step) {
+    const beat = 60 / track.tempo;
+    const note = track.melody[step];
+    if (musicMode === 'lobby') {
+        playMusicTone(note, startAt, beat * 0.68, 0.075, 'sine');
+        if (step % 2 === 0) playMusicTone(track.roots[Math.floor(step / 4) % track.roots.length], startAt, beat * 1.8, 0.045, 'triangle');
+        if (step % 4 === 0) {
+            const chordRoot = track.roots[Math.floor(step / 4) % track.roots.length] + 12;
+            [chordRoot, chordRoot + 4, chordRoot + 7].forEach(chordNote =>
+                playMusicTone(chordNote, startAt, beat * 3.2, 0.018, 'sine')
+            );
+        }
+        return;
+    }
+    playMusicTone(note, startAt, beat * 0.55, 0.105, 'triangle');
+    if (step % 2 === 0) {
+        playMusicTone(track.roots[Math.floor(step / 4) % track.roots.length], startAt, beat * 0.85, 0.1, 'sawtooth');
+        playMusicKick(startAt);
+    } else {
+        playMusicNoise(startAt, 0.055, 0.12, step % 4 === 3 ? 1800 : 6500);
+    }
+}
+
+function scheduleMusic() {
+    if (!musicContext || musicContext.state !== 'running' || !musicEnabled) return;
+    const track = MUSIC_TRACKS[musicMode];
+    const beat = 60 / track.tempo;
+    const horizon = musicContext.currentTime + 0.22;
+    while (musicNextStepAt < horizon) {
+        scheduleMusicStep(track, musicNextStepAt, musicStep);
+        musicNextStepAt += beat;
+        musicStep = (musicStep + 1) % track.melody.length;
+    }
+}
+
+function startMusic() {
+    if (!musicEnabled) return;
+    if (!setupMusicAudio()) {
+        ['menu-music-btn', 'music-btn'].forEach(id => {
+            const button = document.getElementById(id);
+            if (button) { button.innerText = "Music unavailable"; button.disabled = true; }
+        });
+        return;
+    }
+    if (musicContext.state === 'suspended') {
+        musicContext.resume().catch(error => console.error("Could not resume music playback:", error));
+    }
+    const now = musicContext.currentTime;
+    musicMaster.gain.cancelScheduledValues(now);
+    musicMaster.gain.setTargetAtTime(MUSIC_TRACKS[musicMode].gain, now, 0.12);
+    if (!musicNextStepAt || musicNextStepAt < musicContext.currentTime) {
+        musicNextStepAt = musicContext.currentTime + 0.08;
+    }
+    if (!musicScheduler) musicScheduler = setInterval(scheduleMusic, 60);
+    updateMusicButtons();
+}
+
+function setMusicMode(mode) {
+    const nextMode = mode === 'game' ? 'game' : 'lobby';
+    if (musicMode === nextMode) return;
+    musicMode = nextMode;
+    musicStep = 0;
+    if (musicContext && musicMaster) {
+        const now = musicContext.currentTime;
+        musicMaster.gain.cancelScheduledValues(now);
+        musicMaster.gain.setTargetAtTime(MUSIC_TRACKS[musicMode].gain, now, 0.35);
+        musicNextStepAt = now + 0.08;
+    }
+    if (musicEnabled) startMusic();
+}
+
+function toggleMusic() {
+    musicEnabled = !musicEnabled;
+    updateMusicButtons();
+    if (!musicEnabled) {
+        if (musicScheduler) { clearInterval(musicScheduler); musicScheduler = null; }
+        if (musicContext && musicMaster) musicMaster.gain.setTargetAtTime(0, musicContext.currentTime, 0.12);
+    } else {
+        musicNextStepAt = 0;
+        startMusic();
+    }
+}
+
+window.addEventListener('pointerdown', () => startMusic(), { once: true });
 
 function isRainbowSecret(name) { return (name || "").trim().toLowerCase() === "bamalamadingdong"; }
 function isEthanGlow(name) { return (name || "").trim().toLowerCase() === "ethan"; }
@@ -316,6 +494,7 @@ function toggleMic() {
 }
 
 async function startHost() {
+    startMusic();
     myName = document.getElementById('username').value.trim() || "Wibbley";
     const roomCode = generate8DigitCode();
     setStatus("Creating server " + roomCode + "...");
@@ -334,6 +513,7 @@ async function startHost() {
 }
 
 async function joinGame() {
+    startMusic();
     myName = document.getElementById('username').value.trim() || "Wibbley";
     const code = document.getElementById('room-code-input').value.trim();
     if (!/^\d{8}$/.test(code)) return setStatus("Enter a valid 8-digit code!");
@@ -643,6 +823,7 @@ function animateHatPreviews() {
 }
 
 function openHatShop() {
+    startMusic();
     updateWalletDisplay();
     renderHatShop();
     document.getElementById('hat-shop').style.display = 'flex';
@@ -1253,6 +1434,7 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initi
     if (playerGroup) setWibbleyGhost(playerGroup, false);
     Object.values(remotePlayers).forEach(rp => setWibbleyGhost(rp.mesh, false));
     activeMinigame = mode; mgEndTime = endTime; myScore = 0;
+    setMusicMode('game');
     hideSeek = hideSeekData ? { seekerId: hideSeekData.seekerId, foundIds: [...hideSeekData.foundIds] } : null;
     tagItId = mode === 'tag' ? initialTagItId : null;
     tagNextTransferAt = Date.now() + 1500;
@@ -1343,6 +1525,7 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initi
 function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinnerId = null, raidWinnerIds = []) {
     clearMinigameObjects();
     activeMinigame = null;
+    setMusicMode('lobby');
     if (playerGroup) setWibbleyGhost(playerGroup, false);
     Object.values(remotePlayers).forEach(rp => setWibbleyGhost(rp.mesh, false));
     hideSeek = null;
