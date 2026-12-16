@@ -103,6 +103,10 @@
         #mg-title { font-size: 16px; font-weight: 900; color: #ffca28; text-transform: uppercase; }
         #mg-desc { font-size: 12px; color: #e2e8f0; margin-top: 2px; }
         #mg-timer { font-size: 18px; font-weight: 900; color: #68d391; margin-top: 4px; }
+        #combat-health { display: none; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 12px; background: rgba(15, 23, 42, 0.9); border: 1px solid #fc8181; color: #fff; font-size: 13px; font-weight: 800; }
+        #combat-hearts { display: flex; gap: 5px; font-size: 19px; line-height: 1; }
+        .heart-full { color: #fc5252; }
+        .heart-empty { color: #718096; }
 
         #leaderboard {
             position: absolute; top: 65px; right: 15px; background: rgba(0,0,0,0.7);
@@ -188,6 +192,10 @@
                 <div id="mg-desc">Next minigame starts automatically!</div>
                 <div id="mg-timer">Next game soon</div>
             </div>
+            <div id="combat-health" role="status" aria-live="polite">
+                <span>HEALTH</span>
+                <span id="combat-hearts"></span>
+            </div>
         </div>
         <button id="mic-btn" onclick="toggleMic()">Mic: OFF</button>
     </div>
@@ -207,6 +215,7 @@
         Click screen to lock mouse<br>
         <strong>WASD</strong> - Move &amp; Wobble<br>
         <strong>SPACE</strong> - Jump<br>
+        <strong>F</strong> - Spatula bonk (combat)<br>
         Explore the kitchen to find hidden hats<br>
         <strong>ESC</strong> - Unlock cursor<br>
         <strong>ENTER</strong> - Chat
@@ -245,10 +254,12 @@ let botPlayers = {};
 // --- MINIGAMES & 2-MINUTE AUTO-ROTATION ---
 const MIN_MINIGAME_DELAY_SEC = 120;
 const MAX_MINIGAME_DELAY_SEC = 120;
-const MINIGAME_MODES = ['crumbs', 'koth', 'lava', 'hide', 'tag'];
+const MINIGAME_MODES = ['crumbs', 'koth', 'lava', 'hide', 'tag', 'combat'];
 let activeMinigame = null, mgEndTime = 0, nextAutoMgTime = 0, mgInterval = null;
 let crumbs = [], kothRingMesh = null, lavaMesh = null, lavaHeight = -2, lavaAlive = true;
 let hideSeek = null, tagItId = null, tagNextTransferAt = 0;
+const COMBAT_MAX_HEALTH = 3, COMBAT_ATTACK_RANGE = 3.2, COMBAT_ATTACK_COOLDOWN_MS = 850;
+let combatState = null, combatAttackCooldowns = {};
 
 function isRainbowSecret(name) { return (name || "").trim().toLowerCase() === "bamalamadingdong"; }
 function isRoboWibbley(name) { return (name || "").trim().toLowerCase() === "robo-wibbley"; }
@@ -343,7 +354,7 @@ function setupConnection(conn) {
         if (isHost) {
             Object.keys(botPlayers).forEach(id => conn.send({ type: 'bot_join', bot: botSnapshot(id) }));
             if (activeMinigame) {
-                conn.send({ type: 'mg_start', mode: activeMinigame, endTime: mgEndTime, crumbs: crumbs.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z, active: c.active })), hideSeek, tagItId });
+                conn.send({ type: 'mg_start', mode: activeMinigame, endTime: mgEndTime, crumbs: crumbs.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z, active: c.active })), hideSeek, tagItId, combat: combatState });
             } else {
                 conn.send({ type: 'mg_schedule', nextTime: nextAutoMgTime });
             }
@@ -355,6 +366,10 @@ function setupConnection(conn) {
         if (data.type === 'intro') {
             addChatMessage("System", `${data.name} joined!`, "#63b3ed");
             spawnRemotePlayer(conn.peer, data.name, data.color, data.score || 0, data.hat || 'none');
+            if (activeMinigame === 'combat') {
+                setCombatSpatulas(true);
+                applyCombatState(combatState);
+            }
             updateLeaderboard();
             if (data.peers) {
                 data.peers.forEach(pId => {
@@ -378,6 +393,12 @@ function setupConnection(conn) {
                 player.targetRot = bot.ry;
                 player.isMoving = bot.moving;
             });
+        } else if (data.type === 'combat_attack' && isHost) {
+            performCombatAttack(conn.peer);
+        } else if (data.type === 'combat_swing' && conn.peer === hostPeerId) {
+            applyCombatSwing(data.attackerId);
+        } else if (data.type === 'combat_state' && conn.peer === hostPeerId) {
+            applyCombatState(data);
         } else if (data.type === 'move' && remotePlayers[conn.peer]) {
             remotePlayers[conn.peer].targetPos.set(data.x, data.y, data.z);
             remotePlayers[conn.peer].targetRot = data.ry;
@@ -392,9 +413,9 @@ function setupConnection(conn) {
             remotePlayers[conn.peer].hat = hatId;
             setWibbleyHat(remotePlayers[conn.peer].mesh, hatId);
         } else if (data.type === 'mg_start') {
-            applyMinigameStart(data.mode, data.endTime, data.crumbs, data.hideSeek, data.tagItId);
+            applyMinigameStart(data.mode, data.endTime, data.crumbs, data.hideSeek, data.tagItId, data.combat);
         } else if (data.type === 'mg_stop') {
-            applyMinigameStop(data.winnerText, data.nextTime, data.tagWinnerIds);
+            applyMinigameStop(data.winnerText, data.nextTime, data.tagWinnerIds, data.combatWinnerId);
         } else if (data.type === 'hide_tag') {
             applyHideSeekTag(data.targetId, data.seekerId);
         } else if (data.type === 'tag_it') {
@@ -426,6 +447,14 @@ function setupConnection(conn) {
                     updateTagStatus(true);
                     broadcast({ type: 'tag_it', itId: tagItId });
                 }
+            } else if (isHost && activeMinigame === 'combat' && combatState?.aliveIds.includes(conn.peer)) {
+                const health = { ...combatState.health };
+                delete health[conn.peer];
+                const aliveIds = combatState.aliveIds.filter(id => id !== conn.peer);
+                const state = { health, aliveIds };
+                applyCombatState(state);
+                broadcast({ type: 'combat_state', ...state });
+                if (aliveIds.length === 1) finishCombatRound(aliveIds[0]);
             }
         }
         delete connections[conn.peer];
@@ -644,12 +673,13 @@ function clearMinigameObjects() {
 function hostStartMinigame(mode) {
     if (!isHost) return;
     if (activeMinigame) hostStopMinigame(true);
-    const endTime = Date.now() + (mode === 'lava' ? 50 : 60) * 1000;
+    const endTime = mode === 'combat' ? 0 : Date.now() + (mode === 'lava' ? 50 : 60) * 1000;
     const crumbData = mode === 'crumbs' ? CRUMB_LOCATIONS.map((p, id) => ({ id, ...p, active: true })) : [];
     const hideSeekData = mode === 'hide' ? createHideSeekRound() : null;
     const tagPlayerId = mode === 'tag' ? createTagRound() : null;
-    applyMinigameStart(mode, endTime, crumbData, hideSeekData, tagPlayerId);
-    broadcast({ type: 'mg_start', mode, endTime, crumbs: crumbData, hideSeek: hideSeekData, tagItId: tagPlayerId });
+    const combatData = mode === 'combat' ? createCombatRound() : null;
+    applyMinigameStart(mode, endTime, crumbData, hideSeekData, tagPlayerId, combatData);
+    broadcast({ type: 'mg_start', mode, endTime, crumbs: crumbData, hideSeek: hideSeekData, tagItId: tagPlayerId, combat: combatData });
 }
 
 function createHideSeekRound() {
@@ -705,6 +735,148 @@ function updateTagTags() {
     }
 }
 
+function createCombatRound() {
+    const aliveIds = [myId, ...Object.keys(remotePlayers)];
+    return { aliveIds, health: Object.fromEntries(aliveIds.map(id => [id, COMBAT_MAX_HEALTH])) };
+}
+
+function updateCombatHud() {
+    const hud = document.getElementById('combat-health');
+    const hearts = document.getElementById('combat-hearts');
+    const visible = activeMinigame === 'combat' && combatState;
+    hud.style.display = visible ? 'flex' : 'none';
+    if (!visible) return;
+    const health = combatState.health[myId] || 0;
+    hearts.innerHTML = Array.from({ length: COMBAT_MAX_HEALTH }, (_, index) =>
+        `<span class="${index < health ? 'heart-full' : 'heart-empty'}" aria-hidden="true">♥</span>`
+    ).join('');
+}
+
+function setCombatSpatulas(enabled) {
+    const players = [playerGroup, ...Object.values(remotePlayers).map(player => player.mesh)].filter(Boolean);
+    players.forEach(player => {
+        if (!enabled) {
+            if (player.userData.combatSpatula) {
+                player.remove(player.userData.combatSpatula);
+                delete player.userData.combatSpatula;
+            }
+            return;
+        }
+        if (player.userData.combatSpatula) return;
+        const spatula = new THREE.Group();
+        const handle = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.045, 0.045, 0.62, 6),
+            new THREE.MeshStandardMaterial({ color: 0x9c5b2e, flatShading: true })
+        );
+        handle.position.y = 0.3;
+        const blade = new THREE.Mesh(
+            new THREE.BoxGeometry(0.48, 0.12, 0.38),
+            new THREE.MeshStandardMaterial({ color: 0x63b3ed, flatShading: true })
+        );
+        blade.position.set(0, 0.66, -0.12);
+        spatula.add(handle, blade);
+        spatula.position.set(0.52, 0.82, -0.08);
+        player.add(spatula);
+        player.userData.combatSpatula = spatula;
+    });
+}
+
+function applyCombatSwing(attackerId) {
+    const player = attackerId === myId ? playerGroup : remotePlayers[attackerId]?.mesh;
+    const spatula = player?.userData.combatSpatula;
+    if (spatula) spatula.userData.swingStartedAt = performance.now();
+}
+
+function updateCombatSpatula(player, now) {
+    const spatula = player?.userData.combatSpatula;
+    if (!spatula) return;
+    const elapsed = now - (spatula.userData.swingStartedAt ?? -1000);
+    spatula.rotation.z = elapsed >= 0 && elapsed < 320
+        ? -Math.sin(elapsed / 320 * Math.PI) * 1.35
+        : 0;
+}
+
+function applyCombatState(data) {
+    if (activeMinigame !== 'combat' || !data || !Array.isArray(data.aliveIds)) return;
+    combatState = { aliveIds: [...data.aliveIds], health: { ...data.health } };
+    [myId, ...Object.keys(remotePlayers)].forEach(id => {
+        const player = id === myId ? playerGroup : remotePlayers[id]?.mesh;
+        if (player) setWibbleyGhost(player, !combatState.aliveIds.includes(id));
+    });
+    if (data.targetId === myId && data.knockback) {
+        trampolineMomentum.x += data.knockback.x;
+        trampolineMomentum.z += data.knockback.z;
+        playerVel.y = Math.max(playerVel.y, 4);
+        onGround = false;
+    } else if (isHost && botPlayers[data.targetId] && data.knockback) {
+        const bot = remotePlayers[data.targetId];
+        bot.mesh.position.x += data.knockback.x * 0.3;
+        bot.mesh.position.z += data.knockback.z * 0.3;
+        bot.targetPos.copy(bot.mesh.position);
+    }
+    updateCombatHud();
+}
+
+function isCombatAlive(id) {
+    return !!combatState?.aliveIds.includes(id);
+}
+
+function requestCombatAttack() {
+    if (activeMinigame !== 'combat' || !isCombatAlive(myId)) return;
+    if (isHost) performCombatAttack(myId);
+    else if (connections[hostPeerId]?.open) connections[hostPeerId].send({ type: 'combat_attack' });
+}
+
+function performCombatAttack(attackerId) {
+    if (!isHost || activeMinigame !== 'combat' || !isCombatAlive(attackerId)) return;
+    const now = Date.now();
+    if (now < (combatAttackCooldowns[attackerId] || 0)) return;
+    combatAttackCooldowns[attackerId] = now + COMBAT_ATTACK_COOLDOWN_MS;
+    applyCombatSwing(attackerId);
+    broadcast({ type: 'combat_swing', attackerId });
+
+    const attackerPosition = playerPositionForId(attackerId);
+    if (!attackerPosition) return;
+    const facing = attackerId === myId ? charYaw : remotePlayers[attackerId]?.targetRot ?? remotePlayers[attackerId]?.mesh.rotation.y ?? 0;
+    const forwardX = -Math.sin(facing), forwardZ = -Math.cos(facing);
+    let targetId = null, nearestDistance = COMBAT_ATTACK_RANGE * COMBAT_ATTACK_RANGE;
+    for (const candidateId of combatState.aliveIds) {
+        if (candidateId === attackerId) continue;
+        const targetPosition = playerPositionForId(candidateId);
+        if (!targetPosition || Math.abs(targetPosition.y - attackerPosition.y) > 2.5) continue;
+        const dx = targetPosition.x - attackerPosition.x, dz = targetPosition.z - attackerPosition.z;
+        const distance = dx * dx + dz * dz;
+        if (distance > nearestDistance || distance < 0.001) continue;
+        if ((dx * forwardX + dz * forwardZ) / Math.sqrt(distance) < 0.15) continue;
+        targetId = candidateId;
+        nearestDistance = distance;
+    }
+    if (!targetId) return;
+
+    const targetPosition = playerPositionForId(targetId);
+    const dx = targetPosition.x - attackerPosition.x, dz = targetPosition.z - attackerPosition.z;
+    const distance = Math.hypot(dx, dz) || 1;
+    const health = { ...combatState.health, [targetId]: Math.max(0, combatState.health[targetId] - 1) };
+    const aliveIds = health[targetId] === 0
+        ? combatState.aliveIds.filter(id => id !== targetId)
+        : [...combatState.aliveIds];
+    const combatUpdate = {
+        health, aliveIds, targetId,
+        knockback: { x: dx / distance * 10, z: dz / distance * 10 }
+    };
+    applyCombatState(combatUpdate);
+    broadcast({ type: 'combat_state', ...combatUpdate });
+    if (aliveIds.length === 1) finishCombatRound(aliveIds[0]);
+}
+
+function finishCombatRound(winnerId) {
+    if (!isHost || activeMinigame !== 'combat' || !winnerId) return;
+    const winnerText = `${playerNameForId(winnerId)} wins Kitchen Bonk! +50 points!`;
+    scheduleNextAutoMinigame();
+    applyMinigameStop(winnerText, nextAutoMgTime, [], winnerId);
+    broadcast({ type: 'mg_stop', winnerText, nextTime: nextAutoMgTime, combatWinnerId: winnerId });
+}
+
 function applyHideSeekTag(targetId, seekerId) {
     if (!hideSeek || hideSeek.foundIds.includes(targetId)) return;
     hideSeek.foundIds.push(targetId);
@@ -754,7 +926,7 @@ function hostStopMinigame(silent = false) {
     broadcast({ type: 'mg_stop', winnerText: silent ? null : winnerText, nextTime: nextAutoMgTime, tagWinnerIds });
 }
 
-function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initialTagItId = null) {
+function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initialTagItId = null, combatData = null) {
     clearMinigameObjects();
     if (playerGroup) setWibbleyGhost(playerGroup, false);
     Object.values(remotePlayers).forEach(rp => setWibbleyGhost(rp.mesh, false));
@@ -762,6 +934,14 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initi
     hideSeek = hideSeekData ? { seekerId: hideSeekData.seekerId, foundIds: [...hideSeekData.foundIds] } : null;
     tagItId = mode === 'tag' ? initialTagItId : null;
     tagNextTransferAt = Date.now() + 1500;
+    combatState = mode === 'combat' ? {
+        aliveIds: [...(combatData?.aliveIds || [myId, ...Object.keys(remotePlayers)])],
+        health: { ...(combatData?.health || Object.fromEntries([myId, ...Object.keys(remotePlayers)].map(id => [id, COMBAT_MAX_HEALTH]))) }
+    } : null;
+    combatAttackCooldowns = {};
+    setCombatSpatulas(mode === 'combat');
+    if (mode === 'combat') applyCombatState(combatState);
+    else updateCombatHud();
     Object.values(remotePlayers).forEach(rp => rp.score = 0);
     updateLeaderboard();
 
@@ -801,18 +981,34 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initi
         titleEl.innerText = "Tag";
         updateTagStatus();
         addChatMessage("Tag", `${playerNameForId(tagItId)} starts as IT!`, "#f6e05e");
+    } else if (mode === 'combat') {
+        titleEl.innerText = "Kitchen Bonk";
+        descEl.innerText = "F swings your spatula. Last one standing wins 50 points!";
+        document.getElementById('mg-timer').innerText = "Last one standing!";
+        addChatMessage("Kitchen Bonk", "Three hearts each! Bonk with F. Be the last one standing for 50 points!", "#fc8181");
     }
 }
 
-function applyMinigameStop(winnerText, nextTime, tagWinnerIds = []) {
+function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinnerId = null) {
+    const wasCombat = activeMinigame === 'combat';
     clearMinigameObjects();
     activeMinigame = null;
-    if (playerGroup) setWibbleyGhost(playerGroup, false);
-    Object.values(remotePlayers).forEach(rp => setWibbleyGhost(rp.mesh, false));
+    if (!wasCombat) {
+        if (playerGroup) setWibbleyGhost(playerGroup, false);
+        Object.values(remotePlayers).forEach(rp => setWibbleyGhost(rp.mesh, false));
+    }
     hideSeek = null;
     tagItId = null;
+    combatState = null;
+    setCombatSpatulas(false);
+    updateCombatHud();
     if (nextTime) nextAutoMgTime = nextTime;
     if (tagWinnerIds.includes(myId)) addScore(10);
+    if (combatWinnerId === myId) addScore(50);
+    else if (combatWinnerId && remotePlayers[combatWinnerId]) {
+        remotePlayers[combatWinnerId].score = 50;
+        updateLeaderboard();
+    }
     document.getElementById('mg-title').innerText = "Free Roam Kitchen";
     document.getElementById('mg-desc').innerText = winnerText || "Next minigame starts automatically!";
     if (winnerText) addChatMessage("Minigame", winnerText, "#68d391");
@@ -826,9 +1022,9 @@ function startMasterMinigameLoop() {
         const timerEl = document.getElementById('mg-timer');
 
         if (activeMinigame) {
-            const remaining = Math.max(0, Math.ceil((mgEndTime - Date.now()) / 1000));
+            const remaining = activeMinigame === 'combat' ? Infinity : Math.max(0, Math.ceil((mgEndTime - Date.now()) / 1000));
             timerEl.style.color = "#68d391";
-            timerEl.innerText = remaining + "s left";
+            timerEl.innerText = activeMinigame === 'combat' ? "Last one standing!" : remaining + "s left";
 
             if (activeMinigame === 'koth') {
                 const dx = playerPos.x - (-60), dz = playerPos.z - (-65);
@@ -841,7 +1037,7 @@ function startMasterMinigameLoop() {
             } else if (activeMinigame === 'tag' && isHost) {
                 updateTagTags();
             }
-            if (isHost && remaining <= 0) hostStopMinigame(false);
+            if (isHost && activeMinigame !== 'combat' && remaining <= 0) hostStopMinigame(false);
         } else {
             const waitSec = Math.max(0, Math.ceil((nextAutoMgTime - Date.now()) / 1000));
             timerEl.style.color = "#fbd38d";
@@ -850,7 +1046,7 @@ function startMasterMinigameLoop() {
             if (isHost && waitSec <= 0) {
                 const modes = Object.keys(remotePlayers).length
                     ? MINIGAME_MODES
-                    : MINIGAME_MODES.filter(mode => mode !== 'hide' && mode !== 'tag');
+                    : MINIGAME_MODES.filter(mode => mode !== 'hide' && mode !== 'tag' && mode !== 'combat');
                 const mode = modes[Math.floor(Math.random() * modes.length)];
                 hostStartMinigame(mode);
             }
@@ -1198,20 +1394,46 @@ function updateBots(dt, now) {
     Object.keys(botPlayers).forEach(id => {
         const bot = botPlayers[id], player = remotePlayers[id];
         if (!player) return;
-        let dx = bot.targetX - player.mesh.position.x;
-        let dz = bot.targetZ - player.mesh.position.z;
-        if (now >= bot.nextTargetAt || dx * dx + dz * dz < 2.25) {
-            chooseBotTarget(id, now);
-            dx = bot.targetX - player.mesh.position.x;
-            dz = bot.targetZ - player.mesh.position.z;
+        if (activeMinigame === 'combat' && combatState && !isCombatAlive(id)) { player.isMoving = false; return; }
+        if (activeMinigame === 'combat' && combatState && now >= (bot.blockedUntil || 0)) {
+            let target = null, nearest = Infinity;
+            combatState.aliveIds.forEach(targetId => {
+                if (targetId === id) return;
+                const position = playerPositionForId(targetId);
+                if (!position || Math.abs(position.y - player.mesh.position.y) > 2.5) return;
+                const distance = Math.hypot(position.x - player.mesh.position.x, position.z - player.mesh.position.z);
+                if (distance < nearest) { nearest = distance; target = position; }
+            });
+            if (target) {
+                bot.targetX = target.x;
+                bot.targetZ = target.z;
+                bot.nextTargetAt = now + 250;
+                if (nearest <= COMBAT_ATTACK_RANGE) performCombatAttack(id);
+            } else if (now >= bot.nextTargetAt) {
+                chooseBotTarget(id, now);
+            }
+        } else {
+            const dx = bot.targetX - player.mesh.position.x;
+            const dz = bot.targetZ - player.mesh.position.z;
+            if (now >= bot.nextTargetAt || dx * dx + dz * dz < 2.25) chooseBotTarget(id, now);
         }
+        const dx = bot.targetX - player.mesh.position.x;
+        const dz = bot.targetZ - player.mesh.position.z;
         const distance = Math.hypot(dx, dz);
-        if (distance < 0.1) { player.isMoving = false; return; }
+        if (distance < 0.1) {
+            player.targetRot = Math.atan2(-dx, -dz);
+            player.isMoving = false;
+            return;
+        }
         const step = Math.min(bot.speed * dt, distance);
         const nextX = player.mesh.position.x + dx / distance * step;
         const nextZ = player.mesh.position.z + dz / distance * step;
         if (!isBotPositionClear(nextX, nextZ)) {
             bot.nextTargetAt = 0;
+            if (activeMinigame === 'combat') {
+                bot.blockedUntil = now + 1500;
+                chooseBotTarget(id, now);
+            }
             player.isMoving = false;
             return;
         }
@@ -1453,7 +1675,12 @@ function init3DWorld() {
             pitch = Math.max(-0.6, Math.min(1.1, pitch + e.movementY * 0.0025));
         }
     });
-    window.addEventListener('keydown', (e) => { if (inGame && document.activeElement !== chatInput) keys[e.code] = true; });
+    window.addEventListener('keydown', (e) => {
+        if (inGame && document.activeElement !== chatInput) {
+            keys[e.code] = true;
+            if (e.code === 'KeyF' && !e.repeat && activeMinigame === 'combat') requestCombatAttack();
+        }
+    });
     window.addEventListener('keyup', (e) => { keys[e.code] = false; });
     window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
     animate();
@@ -1498,11 +1725,13 @@ function resolveCollisions(pos, vel) {
 
 function resolvePlayerCollisions(pos, vel) {
     if (!activeMinigame || (activeMinigame === 'lava' && !lavaAlive) ||
-        (activeMinigame === 'hide' && hideSeek?.foundIds.includes(myId))) return;
+        (activeMinigame === 'hide' && hideSeek?.foundIds.includes(myId)) ||
+        (activeMinigame === 'combat' && !isCombatAlive(myId))) return;
     const minDistance = 0.95, minDistanceSq = minDistance * minDistance;
     const playerHeight = 1.8;
     Object.entries(remotePlayers).forEach(([id, remote]) => {
         if (activeMinigame === 'hide' && hideSeek?.foundIds.includes(id)) return;
+        if (activeMinigame === 'combat' && !isCombatAlive(id)) return;
         const otherPos = remote.mesh.position;
         const otherHeight = 1.8;
         if (pos.y + playerHeight <= otherPos.y || pos.y >= otherPos.y + otherHeight) return;
@@ -1604,6 +1833,7 @@ function animate() {
     trampolineMomentum.multiplyScalar(Math.exp(-0.55 * dt));
 
     playerGroup.position.copy(playerPos); playerGroup.rotation.y = charYaw;
+    updateCombatSpatula(playerGroup, now);
     if (isMoving) {
         walkTime += dt * 16; playerGroup.rotation.z = Math.sin(walkTime) * 0.18;
         leftArm.rotation.x = Math.sin(walkTime) * 0.95; rightArm.rotation.x = -Math.sin(walkTime) * 0.95;
@@ -1619,6 +1849,7 @@ function animate() {
     if (isHost && Object.keys(botPlayers).length) updateBots(dt, now);
     Object.values(remotePlayers).forEach(rp => {
         rp.mesh.position.lerp(rp.targetPos, 0.25); rp.mesh.rotation.y = lerpAngle(rp.mesh.rotation.y, rp.targetRot, 0.25);
+        updateCombatSpatula(rp.mesh, now);
         if (rp.isRainbow && rp.mat) rp.mat.color.setHSL((now * 0.00035) % 1, 0.9, 0.55);
         if (rp.isMoving) {
             rp.phase += dt * 16; rp.mesh.rotation.z = Math.sin(rp.phase) * 0.18;
