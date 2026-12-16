@@ -262,7 +262,14 @@ const COMBAT_MAX_HEALTH = 3, COMBAT_ATTACK_RANGE = 3.2, COMBAT_ATTACK_COOLDOWN_M
 let combatState = null, combatAttackCooldowns = {};
 
 function isRainbowSecret(name) { return (name || "").trim().toLowerCase() === "bamalamadingdong"; }
+function isEthanGlow(name) { return (name || "").trim().toLowerCase() === "ethan"; }
 function isRoboWibbley(name) { return (name || "").trim().toLowerCase() === "robo-wibbley"; }
+function updateEthanGlow(material, now) {
+    const hue = (Math.sin(now * 0.0018) + 1) / 12;
+    material.color.setHSL(hue, 1, 0.55);
+    material.emissive.setHSL(hue, 1, 0.28);
+    material.emissiveIntensity = 0.9;
+}
 function setStatus(msg) { document.getElementById('status').innerText = msg; }
 function generate8DigitCode() { return Math.floor(10000000 + Math.random() * 90000000).toString(); }
 
@@ -1349,6 +1356,9 @@ let playerPos = new THREE.Vector3(0, 1, 15), playerVel = new THREE.Vector3(0, 0,
 let trampolineMomentum = new THREE.Vector3();
 let yaw = 0, pitch = 0.2, charYaw = 0, onGround = false, keys = {}, walkTime = 0;
 const BOT_COLOR_OPTIONS = ['#e53e3e', '#ed8936', '#ecc94b', '#38a169', '#3182ce', '#5a67d8', '#9f7aea'];
+const BOT_NAV_CELL_SIZE = 2, BOT_NAV_GRID_SIZE = 85;
+const BOT_JUMP_SPEED = 20, BOT_GRAVITY = 32, BOT_MAX_JUMP_RISE = 5.5;
+let botNavLayerCache = new Map();
 
 function spawnRemotePlayer(id, name, color, score = 0, hatId = 'none', isBot = false, position = { x: 0, y: 0, z: 15 }) {
     if (remotePlayers[id]) return;
@@ -1358,7 +1368,7 @@ function spawnRemotePlayer(id, name, color, score = 0, hatId = 'none', isBot = f
     scene.add(w.group);
     remotePlayers[id] = {
         name, color, score, hat: safeHatId, mesh: w.group, lArm: w.lArm, rArm: w.rArm, lLeg: w.lLeg, rLeg: w.rLeg, mat: w.mat,
-        isRainbow: isRainbowSecret(name), isBot, targetPos: new THREE.Vector3(position.x, position.y, position.z), targetRot: 0, isMoving: false, phase: 0
+        isRainbow: isRainbowSecret(name), isEthan: isEthanGlow(name), isBot, targetPos: new THREE.Vector3(position.x, position.y, position.z), targetRot: 0, isMoving: false, phase: 0
     };
 }
 
@@ -1431,6 +1441,223 @@ function chooseBotTarget(id, now) {
     bot.nextTargetAt = now + 1000;
 }
 
+function getBotNavLayers(i, j) {
+    const key = i * BOT_NAV_GRID_SIZE + j;
+    if (botNavLayerCache.has(key)) return botNavLayerCache.get(key);
+    const x = -84 + i * BOT_NAV_CELL_SIZE, z = -84 + j * BOT_NAV_CELL_SIZE;
+    const layers = isBotPositionClear(x, z, 0) ? [{ i, j, x, z, y: 0 }] : [];
+    colliders.forEach(box => {
+        const width = box.maxX - box.minX, depth = box.maxZ - box.minZ;
+        if (width < 1.2 || depth < 1.2 || box.maxY < 0.5 || box.maxY > 60) return;
+        if (x < box.minX + 0.45 || x > box.maxX - 0.45 ||
+            z < box.minZ + 0.45 || z > box.maxZ - 0.45) return;
+        if (!isBotPositionClear(x, z, box.maxY)) return;
+        if (!layers.some(layer => Math.abs(layer.y - box.maxY) < 0.25)) {
+            layers.push({ i, j, x, z, y: box.maxY });
+        }
+    });
+    botNavLayerCache.set(key, layers);
+    return layers;
+}
+
+function botJumpDuration(startY, targetY, initialVelocity = BOT_JUMP_SPEED) {
+    const rise = targetY - startY;
+    const discriminant = initialVelocity ** 2 - 2 * BOT_GRAVITY * rise;
+    if (rise > 0 && discriminant < 0) return null;
+    return (initialVelocity + Math.sqrt(discriminant)) / BOT_GRAVITY;
+}
+
+function isBotJumpArcClear(start, target) {
+    const initialVelocity = target.y > start.y ? BOT_JUMP_SPEED : 0;
+    const duration = botJumpDuration(start.y, target.y, initialVelocity);
+    if (!duration || Math.hypot(target.x - start.x, target.z - start.z) / duration > 7.5) return false;
+    for (let step = 1; step <= 8; step++) {
+        const time = duration * step / 8;
+        const progress = time / duration;
+        const x = start.x + (target.x - start.x) * progress;
+        const z = start.z + (target.z - start.z) * progress;
+        const y = step === 8 ? target.y + 0.01 :
+            start.y + initialVelocity * time - 0.5 * BOT_GRAVITY * time * time;
+        if (!isBotPositionClear(x, z, y)) return false;
+    }
+    return true;
+}
+
+function findBotPath(start, target) {
+    const cellSize = BOT_NAV_CELL_SIZE, cellCount = BOT_NAV_GRID_SIZE;
+    const cellAt = (value) => Math.max(0, Math.min(cellCount - 1, Math.round((value + 84) / cellSize)));
+    const startI = cellAt(start.x), startJ = cellAt(start.z);
+    const goalI = cellAt(target.x), goalJ = cellAt(target.z);
+    const nearestLayer = (x, z, y, upwardOnly = false) => {
+        let best = null, bestScore = Infinity;
+        for (let radius = 0; radius <= 12; radius++) {
+            for (let i = Math.max(0, cellAt(x) - radius); i <= Math.min(cellCount - 1, cellAt(x) + radius); i++) {
+                for (let j = Math.max(0, cellAt(z) - radius); j <= Math.min(cellCount - 1, cellAt(z) + radius); j++) {
+                    if (Math.max(Math.abs(i - cellAt(x)), Math.abs(j - cellAt(z))) !== radius) continue;
+                    getBotNavLayers(i, j).forEach(layer => {
+                        if (upwardOnly && layer.y > y + 1.25) return;
+                        const score = (layer.x - x) ** 2 + (layer.z - z) ** 2 + (layer.y - y) ** 2 * 4;
+                        if (score < bestScore) { best = layer; bestScore = score; }
+                    });
+                }
+            }
+            if (best && Math.hypot(best.x - x, best.z - z) <= radius * cellSize + 0.1) return best;
+        }
+        return best;
+    };
+    const startNode = nearestLayer(start.x, start.z, start.y);
+    const goalNode = nearestLayer(target.x, target.z, target.y, true);
+    if (!startNode || !goalNode) return [];
+    const keyOf = node => `${node.i},${node.j},${Math.round(node.y * 10)}`;
+    const startKey = keyOf(startNode), goalKey = keyOf(goalNode);
+    const distance = new Map([[startKey, 0]]), previous = new Map(), nodes = new Map([[startKey, startNode]]);
+    const heap = [];
+    const heuristic = node => Math.hypot(goalNode.x - node.x, goalNode.z - node.z) + Math.abs(goalNode.y - node.y) * 0.8;
+    const push = item => {
+        heap.push(item);
+        let index = heap.length - 1;
+        while (index > 0) {
+            const parent = Math.floor((index - 1) / 2);
+            if (heap[parent].score <= item.score) break;
+            heap[index] = heap[parent];
+            index = parent;
+        }
+        heap[index] = item;
+    };
+    const pop = () => {
+        const first = heap[0], last = heap.pop();
+        if (heap.length) {
+            let index = 0;
+            while (true) {
+                const left = index * 2 + 1, right = left + 1;
+                if (left >= heap.length) break;
+                const child = right < heap.length && heap[right].score < heap[left].score ? right : left;
+                if (heap[child].score >= last.score) break;
+                heap[index] = heap[child];
+                index = child;
+            }
+            heap[index] = last;
+        }
+        return first;
+    };
+    push({ node: startNode, key: startKey, score: heuristic(startNode) });
+    const directions = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const visited = new Set();
+    while (heap.length && visited.size < 9000) {
+        const current = pop();
+        if (visited.has(current.key)) continue;
+        if (current.key === goalKey) break;
+        visited.add(current.key);
+        for (const [di, dj] of directions) {
+            const i = current.node.i + di, j = current.node.j + dj;
+            if (i < 0 || i >= cellCount || j < 0 || j >= cellCount) continue;
+            getBotNavLayers(i, j).forEach(next => {
+                const rise = next.y - current.node.y;
+                const horizontal = Math.hypot(next.x - current.node.x, next.z - current.node.z);
+                if (rise > BOT_MAX_JUMP_RISE || rise < -6 || horizontal > 2.9) return;
+                if (Math.abs(rise) < 0.25) {
+                    const mid = { x: (next.x + current.node.x) / 2, y: next.y, z: (next.z + current.node.z) / 2 };
+                    if (!isBotPositionClear(mid.x, mid.z, mid.y)) return;
+                } else if (!isBotJumpArcClear(current.node, next)) return;
+                const nextKey = keyOf(next);
+                if (visited.has(nextKey)) return;
+                const cost = Math.hypot(horizontal, Math.max(0, rise) * 0.7);
+                const nextDistance = distance.get(current.key) + cost;
+                if (nextDistance >= (distance.get(nextKey) ?? Infinity)) return;
+                distance.set(nextKey, nextDistance);
+                previous.set(nextKey, current.key);
+                nodes.set(nextKey, next);
+                push({ node: next, key: nextKey, score: nextDistance + heuristic(next) });
+            });
+        }
+    }
+    if (startKey !== goalKey && !previous.has(goalKey)) return [];
+    const path = [];
+    let key = goalKey;
+    while (key !== startKey) {
+        path.push(nodes.get(key));
+        key = previous.get(key);
+    }
+    return path.reverse();
+}
+
+function getBotPathTarget(id, destination) {
+    const bot = botPlayers[id], player = remotePlayers[id];
+    if (!bot || !player) return destination;
+    const position = player.mesh.position;
+    const goalThreshold = ['combat', 'hide', 'tag'].includes(activeMinigame) ? 2.5 : 4;
+    const goalChanged = !bot.navGoal ||
+        Math.hypot(destination.x - bot.navGoal.x, destination.z - bot.navGoal.z) > goalThreshold ||
+        Math.abs(destination.y - bot.navGoal.y) > 2;
+    if (goalChanged || !bot.navPath) {
+        bot.navGoal = { x: destination.x, y: destination.y, z: destination.z };
+        bot.navPath = findBotPath(position, destination);
+        bot.navIndex = 0;
+    }
+    while (bot.navIndex < bot.navPath.length) {
+        const waypoint = bot.navPath[bot.navIndex];
+        if (Math.hypot(waypoint.x - position.x, waypoint.z - position.z) > 1.2 ||
+            Math.abs(waypoint.y - position.y) > 0.55) return waypoint;
+        bot.navIndex++;
+    }
+    if (Math.abs(destination.y - position.y) < 0.55 &&
+        isBotPositionClear(destination.x, destination.z, position.y)) return destination;
+    if (bot.navPath.length) return bot.navPath[bot.navPath.length - 1];
+    return { x: position.x, y: position.y, z: position.z };
+}
+
+function startBotJump(bot, player, target) {
+    const start = player.mesh.position;
+    const initialVelocity = target.y > start.y + 0.25 ? BOT_JUMP_SPEED : 0;
+    const duration = botJumpDuration(start.y, target.y, initialVelocity);
+    if (!duration || !isBotJumpArcClear(start, target)) return false;
+    bot.jump = {
+        start: { x: start.x, y: start.y, z: start.z },
+        target: { x: target.x, y: target.y, z: target.z },
+        initialVelocity, elapsed: 0, duration
+    };
+    return true;
+}
+
+function advanceBotJump(id, bot, player, dt) {
+    const jump = bot.jump;
+    if (!jump) return false;
+    jump.elapsed = Math.min(jump.duration, jump.elapsed + dt);
+    const progress = jump.elapsed / jump.duration;
+    const x = jump.start.x + (jump.target.x - jump.start.x) * progress;
+    const z = jump.start.z + (jump.target.z - jump.start.z) * progress;
+    const y = jump.elapsed >= jump.duration ? jump.target.y + 0.01 :
+        jump.start.y + jump.initialVelocity * jump.elapsed -
+        0.5 * BOT_GRAVITY * jump.elapsed * jump.elapsed;
+    const resolved = resolveBotPlayerCollisions(id, x, y, z);
+    if (!isBotPositionClear(resolved.x, resolved.z, y)) {
+        bot.jump = null;
+        bot.navPath = null;
+        bot.nextDecisionAt = 0;
+        return false;
+    }
+    player.mesh.position.set(resolved.x, y, resolved.z);
+    player.targetPos.copy(player.mesh.position);
+    player.isMoving = true;
+    if (jump.elapsed >= jump.duration) {
+        const landing = resolveBotPlayerCollisions(id, jump.target.x, jump.target.y, jump.target.z);
+        if (!isBotPositionClear(landing.x, landing.z, jump.target.y)) {
+            bot.jump = null;
+            bot.navPath = null;
+            return false;
+        }
+        player.mesh.position.set(landing.x, jump.target.y, landing.z);
+        player.targetPos.copy(player.mesh.position);
+        bot.jump = null;
+        if (Math.hypot(landing.x - jump.target.x, landing.z - jump.target.z) > 0.5) {
+            bot.navPath = null;
+        } else {
+            bot.navIndex++;
+        }
+    }
+    return true;
+}
+
 function getBotMinigameTarget(id) {
     const bot = botPlayers[id], player = remotePlayers[id];
     if (!bot || !player) return null;
@@ -1445,9 +1672,7 @@ function getBotMinigameTarget(id) {
         return { x: crumb.x, y: Math.max(0, crumb.y - 0.9), z: crumb.z };
     }
     if (activeMinigame === 'koth') {
-        return position.y < 51.5
-            ? { x: -45, y: 52, z: -65 }
-            : { x: -60, y: 52, z: -65 };
+        return { x: -60, y: 52, z: -65 };
     }
     if (activeMinigame === 'lava') {
         return position.y < 24.5 ? { x: 77, y: 25.2, z: 10 } : { x: 83.5, y: 25.2, z: 10 };
@@ -1540,7 +1765,7 @@ function updateBots(dt, now) {
             combatState.aliveIds.forEach(targetId => {
                 if (targetId === id) return;
                 const position = playerPositionForId(targetId);
-                if (!position || Math.abs(position.y - player.mesh.position.y) > 2.5) return;
+                if (!position) return;
                 const distance = Math.hypot(position.x - player.mesh.position.x, position.z - player.mesh.position.z);
                 if (distance < nearest) { nearest = distance; target = position; }
             });
@@ -1570,20 +1795,42 @@ function updateBots(dt, now) {
             const dz = bot.targetZ - player.mesh.position.z;
             if (now >= bot.nextTargetAt || dx * dx + dz * dz < 2.25) chooseBotTarget(id, now);
         }
-        const dx = bot.targetX - player.mesh.position.x;
-        const dz = bot.targetZ - player.mesh.position.z;
-        const distance = Math.hypot(dx, dz);
         const currentY = player.mesh.position.y;
-        const dy = (bot.targetY || 0) - currentY;
-        if (distance < 0.1 && Math.abs(dy) < 0.1) {
+        const destination = { x: bot.targetX, y: bot.targetY || 0, z: bot.targetZ };
+        if (bot.jump) {
+            const jumpTarget = bot.jump.target;
+            if (advanceBotJump(id, bot, player, dt)) {
+                player.targetRot = Math.atan2(player.mesh.position.x - jumpTarget.x, player.mesh.position.z - jumpTarget.z);
+                collectBotCrumbs(id);
+                return;
+            }
+        }
+        const waypoint = getBotPathTarget(id, destination);
+        const dx = waypoint.x - player.mesh.position.x;
+        const dz = waypoint.z - player.mesh.position.z;
+        const distance = Math.hypot(dx, dz);
+        const dy = waypoint.y - currentY;
+        if (Math.abs(dy) > 0.55 && distance <= 4.5) {
+            if (startBotJump(bot, player, waypoint)) {
+                advanceBotJump(id, bot, player, dt);
+                player.targetRot = Math.atan2(-dx, -dz);
+                collectBotCrumbs(id);
+                return;
+            }
+            bot.navPath = null;
+            bot.nextDecisionAt = 0;
+            player.isMoving = false;
+            return;
+        }
+        if (distance < 0.1) {
             player.isMoving = false;
             return;
         }
         const speed = activeMinigame ? Math.max(bot.speed, 5) : bot.speed;
-        const step = distance > 0.1 ? Math.min(speed * dt, distance) : 0;
-        const nextX = player.mesh.position.x + (distance > 0.1 ? dx / distance * step : 0);
-        const nextZ = player.mesh.position.z + (distance > 0.1 ? dz / distance * step : 0);
-        let nextY = currentY + Math.sign(dy) * Math.min(Math.abs(dy), (activeMinigame ? Math.max(speed * 2, 8) : speed) * dt);
+        const step = Math.min(speed * dt, distance);
+        const nextX = player.mesh.position.x + dx / distance * step;
+        const nextZ = player.mesh.position.z + dz / distance * step;
+        const nextY = currentY;
         let moveX = nextX, moveZ = nextZ;
         const collisionAdjusted = resolveBotPlayerCollisions(id, moveX, nextY, moveZ);
         moveX = collisionAdjusted.x;
@@ -1591,32 +1838,14 @@ function updateBots(dt, now) {
         if (!isBotPositionClear(moveX, moveZ, nextY)) {
             if (isBotPositionClear(moveX, player.mesh.position.z, currentY)) {
                 moveZ = player.mesh.position.z;
-                nextY = currentY;
             } else if (isBotPositionClear(player.mesh.position.x, moveZ, currentY)) {
                 moveX = player.mesh.position.x;
-                nextY = currentY;
-            } else if (isBotPositionClear(moveX, moveZ, currentY)) nextY = currentY;
-            else if (isBotPositionClear(player.mesh.position.x, player.mesh.position.z, nextY)) {
-                moveX = player.mesh.position.x;
-                moveZ = player.mesh.position.z;
             } else {
-                bot.nextTargetAt = 0;
-                if (activeMinigame === 'combat') {
-                    bot.blockedUntil = now + 1500;
-                    chooseBotTarget(id, now);
-                }
+                bot.navPath = null;
+                bot.nextDecisionAt = 0;
                 player.isMoving = false;
                 return;
             }
-        }
-        if (moveX === player.mesh.position.x && moveZ === player.mesh.position.z && nextY === currentY) {
-            bot.nextTargetAt = 0;
-            if (activeMinigame === 'combat') {
-                bot.blockedUntil = now + 1500;
-                chooseBotTarget(id, now);
-            }
-            player.isMoving = false;
-            return;
         }
         player.mesh.position.set(moveX, nextY, moveZ);
         player.targetPos.copy(player.mesh.position);
@@ -1999,6 +2228,7 @@ function animate() {
     }
 
     if (isRainbowSecret(myName) && playerMat) playerMat.color.setHSL((now * 0.00035) % 1, 0.9, 0.55);
+    else if (isEthanGlow(myName) && playerMat) updateEthanGlow(playerMat, now);
 
     for (const pickup of [...secretHatPickups]) {
         pickup.mesh.position.y = pickup.y + Math.sin(now * 0.002 + pickup.phase) * 0.16;
@@ -2073,6 +2303,7 @@ function animate() {
         rp.mesh.position.lerp(rp.targetPos, 0.25); rp.mesh.rotation.y = lerpAngle(rp.mesh.rotation.y, rp.targetRot, 0.25);
         updateCombatSpatula(rp.mesh, now);
         if (rp.isRainbow && rp.mat) rp.mat.color.setHSL((now * 0.00035) % 1, 0.9, 0.55);
+        else if (rp.isEthan && rp.mat) updateEthanGlow(rp.mat, now);
         if (rp.isMoving) {
             rp.phase += dt * 16; rp.mesh.rotation.z = Math.sin(rp.phase) * 0.18;
             rp.lArm.rotation.x = Math.sin(rp.phase) * 0.95; rp.rArm.rotation.x = -Math.sin(rp.phase) * 0.95;
