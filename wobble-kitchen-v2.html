@@ -217,7 +217,7 @@
 
 <script>
 // --- STATE ---
-let peer, myId, myName = "Wibbley", myColor = '#e53e3e', selectedColorLabel = 'Red', isHost = false, inGame = false;
+let peer, myId, hostPeerId = null, myName = "Wibbley", myColor = '#e53e3e', selectedColorLabel = 'Red', isHost = false, inGame = false;
 let connections = {}, remotePlayers = {}, localStream = null, micEnabled = false, myScore = 0;
 const HATS = {
     none: { name: "No Hat", price: 0, color: 0xffffff },
@@ -228,17 +228,19 @@ const HATS = {
     party: { name: "Party Cone", price: 300, color: 0xf56565 },
     berry: { name: "Berry Beret", price: 0, color: 0xe53e3e, secret: true },
     sprout: { name: "Mint Sprout", price: 0, color: 0x38a169, secret: true },
-    star: { name: "Starlight Crown", price: 0, color: 0xf6e05e, secret: true }
+    star: { name: "Starlight Crown", price: 0, color: 0xf6e05e, secret: true },
+    antenna: { name: "Bot Antenna", price: 0, color: 0xf6e05e, botOnly: true }
 };
 let wallet = Math.max(0, Number(localStorage.getItem('wobble-kitchen-points')) || 0);
 let ownedHats;
 try {
     const savedHats = JSON.parse(localStorage.getItem('wobble-kitchen-owned-hats') || '["none"]');
-    ownedHats = new Set(['none', ...(Array.isArray(savedHats) ? savedHats.filter(id => HATS[id]) : [])]);
+    ownedHats = new Set(['none', ...(Array.isArray(savedHats) ? savedHats.filter(id => HATS[id] && !HATS[id].botOnly) : [])]);
 } catch (error) {
     ownedHats = new Set(['none']);
 }
 let selectedHat = ownedHats.has(localStorage.getItem('wobble-kitchen-equipped-hat')) ? localStorage.getItem('wobble-kitchen-equipped-hat') : 'none';
+let botPlayers = {};
 
 // --- MINIGAMES & 2-MINUTE AUTO-ROTATION ---
 const MIN_MINIGAME_DELAY_SEC = 120;
@@ -289,7 +291,7 @@ async function startHost() {
 
     peer = new Peer('WOBBLE-' + roomCode);
     peer.on('open', (id) => {
-        myId = id; isHost = true;
+        myId = id; hostPeerId = id; isHost = true;
         enterGame(roomCode);
         scheduleNextAutoMinigame();
         addChatMessage("System", `Hosted! Code: ${roomCode}. Minigames start at random intervals!`, "#68d391");
@@ -310,6 +312,7 @@ async function joinGame() {
     peer.on('open', (id) => {
         myId = id;
         const hostId = 'WOBBLE-' + code;
+        hostPeerId = hostId;
         const conn = peer.connect(hostId);
         setupConnection(conn);
         if (localStream) handleCallStream(peer.call(hostId, localStream));
@@ -338,6 +341,7 @@ function setupConnection(conn) {
         connections[conn.peer] = conn;
         conn.send({ type: 'intro', name: myName, color: myColor, score: myScore, hat: selectedHat, peers: Object.keys(connections) });
         if (isHost) {
+            Object.keys(botPlayers).forEach(id => conn.send({ type: 'bot_join', bot: botSnapshot(id) }));
             if (activeMinigame) {
                 conn.send({ type: 'mg_start', mode: activeMinigame, endTime: mgEndTime, crumbs: crumbs.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z, active: c.active })), hideSeek, tagItId });
             } else {
@@ -361,6 +365,19 @@ function setupConnection(conn) {
                     }
                 });
             }
+        } else if (data.type === 'bot_join' && conn.peer === hostPeerId && data.bot) {
+            const bot = data.bot;
+            if (!remotePlayers[bot.id]) {
+                spawnRemotePlayer(bot.id, bot.name, bot.color, 0, 'antenna', true, { x: bot.x, y: bot.y, z: bot.z });
+            }
+        } else if (data.type === 'bot_state' && conn.peer === hostPeerId && Array.isArray(data.bots)) {
+            data.bots.forEach(bot => {
+                const player = remotePlayers[bot.id];
+                if (!player?.isBot) return;
+                player.targetPos.set(bot.x, bot.y, bot.z);
+                player.targetRot = bot.ry;
+                player.isMoving = bot.moving;
+            });
         } else if (data.type === 'move' && remotePlayers[conn.peer]) {
             remotePlayers[conn.peer].targetPos.set(data.x, data.y, data.z);
             remotePlayers[conn.peer].targetRot = data.ry;
@@ -371,8 +388,9 @@ function setupConnection(conn) {
             remotePlayers[conn.peer].score = data.score;
             updateLeaderboard();
         } else if (data.type === 'hat' && remotePlayers[conn.peer]) {
-            remotePlayers[conn.peer].hat = data.hat;
-            setWibbleyHat(remotePlayers[conn.peer].mesh, data.hat);
+            const hatId = HATS[data.hat]?.botOnly ? 'none' : data.hat;
+            remotePlayers[conn.peer].hat = hatId;
+            setWibbleyHat(remotePlayers[conn.peer].mesh, hatId);
         } else if (data.type === 'mg_start') {
             applyMinigameStart(data.mode, data.endTime, data.crumbs, data.hideSeek, data.tagItId);
         } else if (data.type === 'mg_stop') {
@@ -432,7 +450,7 @@ function updateWalletDisplay() {
 
 function renderHatShop() {
     const container = document.getElementById('hat-shop-items');
-    const availableHats = Object.entries(HATS).filter(([id, hat]) => !hat.secret || ownedHats.has(id));
+    const availableHats = Object.entries(HATS).filter(([id, hat]) => !hat.botOnly && (!hat.secret || ownedHats.has(id)));
     container.innerHTML = availableHats.map(([id, hat]) => {
         const description = id === 'none' ? 'Equip with no hat.' : hat.secret ? 'Found in the kitchen!' : `${hat.price} minigame points`;
         return `<div class="hat-card"><div class="hat-preview" data-hat-preview="${id}"></div><h3>${hat.name}</h3><p>${description}</p><button data-hat-id="${id}"></button></div>`;
@@ -568,7 +586,7 @@ function closeHatShop() { document.getElementById('hat-shop').style.display = 'n
 
 function purchaseOrEquipHat(id) {
     const hat = HATS[id];
-    if (!hat) return;
+    if (!hat || hat.botOnly) return;
     if (hat.secret && !ownedHats.has(id)) return;
     if (!ownedHats.has(id)) {
         if (wallet < hat.price) {
@@ -908,6 +926,10 @@ function createLowPolyHat(id) {
             const angle = i * Math.PI / 2;
             add(new THREE.ConeGeometry(0.08, 0.22, 4), Math.cos(angle) * 0.3, 2.27, Math.sin(angle) * 0.3, 0xffca28);
         }
+    } else if (id === 'antenna') {
+        add(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 8), 0, 1.98, 0);
+        add(new THREE.CylinderGeometry(0.035, 0.055, 0.62, 5), 0, 2.3, 0, 0xcbd5e0);
+        add(new THREE.SphereGeometry(0.12, 6, 5), 0, 2.66, 0, 0xf56565);
     }
     return group;
 }
@@ -1092,15 +1114,112 @@ let playerGroup, leftArm, rightArm, leftLeg, rightLeg, playerMat;
 let playerPos = new THREE.Vector3(0, 1, 15), playerVel = new THREE.Vector3(0, 0, 0);
 let trampolineMomentum = new THREE.Vector3();
 let yaw = 0, pitch = 0.2, charYaw = 0, onGround = false, keys = {}, walkTime = 0;
+const BOT_COLOR_OPTIONS = ['#e53e3e', '#ed8936', '#ecc94b', '#38a169', '#3182ce', '#5a67d8', '#9f7aea'];
 
-function spawnRemotePlayer(id, name, color, score = 0, hatId = 'none') {
+function spawnRemotePlayer(id, name, color, score = 0, hatId = 'none', isBot = false, position = { x: 0, y: 0, z: 15 }) {
     if (remotePlayers[id]) return;
-    const w = createWibbleyMesh(color, name, hatId, name);
+    const safeHatId = HATS[hatId]?.botOnly && !isBot ? 'none' : hatId;
+    const w = createWibbleyMesh(color, name, safeHatId, name);
+    w.group.position.set(position.x, position.y, position.z);
     scene.add(w.group);
     remotePlayers[id] = {
-        name, color, score, hat: hatId, mesh: w.group, lArm: w.lArm, rArm: w.rArm, lLeg: w.lLeg, rLeg: w.rLeg, mat: w.mat,
-        isRainbow: isRainbowSecret(name), targetPos: new THREE.Vector3(0, 0, 15), targetRot: 0, isMoving: false, phase: 0
+        name, color, score, hat: safeHatId, mesh: w.group, lArm: w.lArm, rArm: w.rArm, lLeg: w.lLeg, rLeg: w.rLeg, mat: w.mat,
+        isRainbow: isRainbowSecret(name), isBot, targetPos: new THREE.Vector3(position.x, position.y, position.z), targetRot: 0, isMoving: false, phase: 0
     };
+}
+
+function isBotPositionClear(x, z) {
+    const radius = 0.45, height = 1.8;
+    if (x < -84 || x > 84 || z < -84 || z > 84) return false;
+    return !colliders.some(box =>
+        x + radius > box.minX && x - radius < box.maxX &&
+        z + radius > box.minZ && z - radius < box.maxZ &&
+        height > box.minY && 0 < box.maxY
+    );
+}
+
+function randomBotPosition() {
+    for (let attempt = 0; attempt < 100; attempt++) {
+        const x = Math.random() * 140 - 70;
+        const z = Math.random() * 140 - 70;
+        const farFromPlayers = Math.hypot(x - playerPos.x, z - playerPos.z) > 8 &&
+            Object.keys(botPlayers).every(id => {
+                const pos = remotePlayers[id]?.mesh.position;
+                return !pos || Math.hypot(x - pos.x, z - pos.z) > 6;
+            });
+        if (farFromPlayers && isBotPositionClear(x, z)) return { x, y: 0, z };
+    }
+    return { x: 65, y: 0, z: 58 };
+}
+
+function botSnapshot(id) {
+    const bot = botPlayers[id], player = remotePlayers[id];
+    if (!bot || !player) return null;
+    return {
+        id, name: bot.name, color: bot.color,
+        x: player.mesh.position.x, y: player.mesh.position.y, z: player.mesh.position.z,
+        ry: player.mesh.rotation.y, moving: player.isMoving
+    };
+}
+
+function spawnBotPlayers() {
+    const colors = [...BOT_COLOR_OPTIONS];
+    const count = 3 + Math.floor(Math.random() * 3);
+    for (let index = 0; index < count; index++) {
+        const color = colors.splice(Math.floor(Math.random() * colors.length), 1)[0];
+        const id = `bot-${myId}-${index + 1}`;
+        const name = `Bot ${index + 1}`;
+        const position = randomBotPosition();
+        spawnRemotePlayer(id, name, color, 0, 'antenna', true, position);
+        botPlayers[id] = {
+            name, color, targetX: position.x, targetZ: position.z,
+            nextTargetAt: 0, speed: 2.5 + Math.random() * 1.2
+        };
+        broadcast({ type: 'bot_join', bot: botSnapshot(id) });
+    }
+}
+
+function chooseBotTarget(id, now) {
+    const bot = botPlayers[id], player = remotePlayers[id];
+    for (let attempt = 0; attempt < 20; attempt++) {
+        const targetX = player.mesh.position.x + (Math.random() * 2 - 1) * 24;
+        const targetZ = player.mesh.position.z + (Math.random() * 2 - 1) * 24;
+        if (isBotPositionClear(targetX, targetZ)) {
+            bot.targetX = targetX;
+            bot.targetZ = targetZ;
+            bot.nextTargetAt = now + 3500 + Math.random() * 4500;
+            return;
+        }
+    }
+    bot.nextTargetAt = now + 1000;
+}
+
+function updateBots(dt, now) {
+    Object.keys(botPlayers).forEach(id => {
+        const bot = botPlayers[id], player = remotePlayers[id];
+        if (!player) return;
+        let dx = bot.targetX - player.mesh.position.x;
+        let dz = bot.targetZ - player.mesh.position.z;
+        if (now >= bot.nextTargetAt || dx * dx + dz * dz < 2.25) {
+            chooseBotTarget(id, now);
+            dx = bot.targetX - player.mesh.position.x;
+            dz = bot.targetZ - player.mesh.position.z;
+        }
+        const distance = Math.hypot(dx, dz);
+        if (distance < 0.1) { player.isMoving = false; return; }
+        const step = Math.min(bot.speed * dt, distance);
+        const nextX = player.mesh.position.x + dx / distance * step;
+        const nextZ = player.mesh.position.z + dz / distance * step;
+        if (!isBotPositionClear(nextX, nextZ)) {
+            bot.nextTargetAt = 0;
+            player.isMoving = false;
+            return;
+        }
+        player.mesh.position.set(nextX, 0, nextZ);
+        player.targetPos.copy(player.mesh.position);
+        player.targetRot = Math.atan2(-dx, -dz);
+        player.isMoving = true;
+    });
 }
 
 function addBox(w, h, d, x, y, z, color, col = true) {
@@ -1349,12 +1468,16 @@ function enterGame(roomCode) {
     const w = createWibbleyMesh(myColor, null, selectedHat, myName);
     playerGroup = w.group; leftArm = w.lArm; rightArm = w.rArm; leftLeg = w.lLeg; rightLeg = w.rLeg; playerMat = w.mat;
     scene.add(playerGroup);
+    if (isHost) spawnBotPlayers();
     updateLeaderboard();
     startMasterMinigameLoop();
 
     setInterval(() => {
         const moving = keys['KeyW'] || keys['KeyS'] || keys['KeyA'] || keys['KeyD'];
         broadcast({ type: 'move', x: playerPos.x, y: playerPos.y, z: playerPos.z, ry: charYaw, moving: !!moving });
+        if (isHost && Object.keys(botPlayers).length) {
+            broadcast({ type: 'bot_state', bots: Object.keys(botPlayers).map(botSnapshot).filter(Boolean) });
+        }
     }, 50);
 }
 
@@ -1493,6 +1616,7 @@ function animate() {
     camera.position.set(playerPos.x + Math.sin(yaw) * Math.cos(pitch) * 5.5, Math.max(0.4, playerPos.y + 2.6 + Math.sin(pitch) * 5.5), playerPos.z + Math.cos(yaw) * Math.cos(pitch) * 5.5);
     camera.lookAt(playerPos.x, playerPos.y + 1.4, playerPos.z);
 
+    if (isHost && Object.keys(botPlayers).length) updateBots(dt, now);
     Object.values(remotePlayers).forEach(rp => {
         rp.mesh.position.lerp(rp.targetPos, 0.25); rp.mesh.rotation.y = lerpAngle(rp.mesh.rotation.y, rp.targetRot, 0.25);
         if (rp.isRainbow && rp.mat) rp.mat.color.setHSL((now * 0.00035) % 1, 0.9, 0.55);
