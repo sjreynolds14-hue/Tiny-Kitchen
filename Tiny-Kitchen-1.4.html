@@ -255,6 +255,7 @@ const HATS = {
     wizard: { name: "Kitchen Wizard", price: 180, color: 0x805ad5 },
     cowboy: { name: "Cowboy Lid", price: 240, color: 0x9c5b2e },
     party: { name: "Party Cone", price: 300, color: 0xf56565 },
+    cosmicCrown: { name: "Galaxy Snack Crown", price: 3000, color: 0x805ad5 },
     berry: { name: "Berry Beret", price: 0, color: 0xe53e3e, secret: true },
     sprout: { name: "Mint Sprout", price: 0, color: 0x38a169, secret: true },
     star: { name: "Starlight Crown", price: 0, color: 0xf6e05e, secret: true },
@@ -820,6 +821,16 @@ function drawHatPreview(preview, angle) {
         ctx.fillStyle = '#fc8181';
         polygon([[48, 30], [44, 24], [55, 37]]);
         polygon([[92, 30], [96, 24], [85, 37]]);
+    } else if (preview.id === 'cosmicCrown') {
+        ctx.strokeStyle = '#f6e05e';
+        ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.ellipse(70, 43, 35, 12, -0.18, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#32246e';
+        ctx.beginPath(); ctx.arc(70, 40, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffca28';
+        polygon([[39, 38], [44, 30], [49, 39], [44, 46]]);
+        polygon([[89, 46], [95, 39], [101, 46], [95, 53]]);
+        polygon([[67, 68], [72, 60], [77, 68], [72, 75]]);
     }
     ctx.restore();
 }
@@ -1436,6 +1447,7 @@ function updateRaidBoss(dt, now) {
     raidBossMesh.userData.rightArm.rotation.z = 0.32 + (attack?.type === 'sweep' ? windup * 0.9 : 0);
     raidBossMesh.userData.leftLeg.rotation.x = attack?.type === 'charge' ? Math.sin(now * 0.02) * 0.45 : 0;
     raidBossMesh.userData.rightLeg.rotation.x = attack?.type === 'charge' ? -Math.sin(now * 0.02) * 0.45 : 0;
+    animateWibbleyHat(raidBossMesh, now);
     if (raidTelegraphMesh) {
         const pulse = 0.2 + (Math.sin(now * 0.012) + 1) * 0.08;
         raidTelegraphMesh.material.opacity = pulse;
@@ -1762,12 +1774,45 @@ function createLowPolyHat(id) {
         rightHorn.rotation.z = -0.48;
         leftHorn.castShadow = rightHorn.castShadow = true;
         group.add(leftHorn, rightHorn);
+    } else if (id === 'cosmicCrown') {
+        const planetMaterial = new THREE.MeshStandardMaterial({ color: 0x32246e, emissive: 0x25104c, emissiveIntensity: 0.75, flatShading: true });
+        const orbitMaterial = new THREE.MeshStandardMaterial({ color: 0xffca28, emissive: 0x805500, emissiveIntensity: 0.25, flatShading: true });
+        const planet = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), planetMaterial);
+        planet.position.y = 2.31;
+        group.add(planet);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.045, 5, 18), orbitMaterial);
+        ring.position.y = 2.31;
+        ring.rotation.x = 1.18;
+        group.add(ring);
+        const orbit = new THREE.Group();
+        orbit.position.y = 2.31;
+        for (let i = 0; i < 3; i++) {
+            const chunk = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), orbitMaterial);
+            const angle = i * Math.PI * 2 / 3;
+            chunk.position.set(Math.cos(angle) * 0.55, Math.sin(angle * 2) * 0.08, Math.sin(angle) * 0.55);
+            chunk.scale.set(1.2, 0.85, 1.25);
+            chunk.castShadow = true;
+            orbit.add(chunk);
+        }
+        group.add(orbit);
+        group.userData.cosmicPlanet = planet;
+        group.userData.cosmicRing = ring;
+        group.userData.cosmicOrbit = orbit;
     } else if (id === 'antenna') {
         add(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 8), 0, 1.98, 0);
         add(new THREE.CylinderGeometry(0.035, 0.055, 0.62, 5), 0, 2.3, 0, 0xcbd5e0);
         add(new THREE.SphereGeometry(0.12, 6, 5), 0, 2.66, 0, 0xf56565);
     }
     return group;
+}
+
+function animateWibbleyHat(wibbley, now) {
+    const hat = wibbley?.userData?.hatMesh;
+    if (!hat?.userData.cosmicOrbit) return;
+    hat.userData.cosmicOrbit.rotation.y = now * 0.0012;
+    hat.userData.cosmicRing.rotation.z = now * 0.0007;
+    hat.userData.cosmicPlanet.rotation.y = now * 0.0009;
+    hat.userData.cosmicPlanet.position.y = 2.31 + Math.sin(now * 0.002) * 0.06;
 }
 
 function setWibbleyHat(wibbley, id) {
@@ -1931,6 +1976,7 @@ function initCharacterPreview() {
             previewWibbley.mat.emissive.set(0x000000);
             previewWibbley.mat.emissiveIntensity = 0;
         }
+        animateWibbleyHat(previewWibbley.group, now);
         previewWibbley.group.rotation.y = Math.sin(t * 0.8) * 0.7;
         previewWibbley.group.rotation.z = Math.sin(t * 2) * 0.06;
         previewWibbley.lArm.rotation.x = Math.sin(t * 2) * 0.35;
@@ -2890,6 +2936,7 @@ function animate() {
     trampolineMomentum.multiplyScalar(Math.exp(-0.55 * dt));
 
     playerGroup.position.copy(playerPos); playerGroup.rotation.y = charYaw;
+    animateWibbleyHat(playerGroup, now);
     updateCombatSpatula(playerGroup, now);
     if (isMoving) {
         walkTime += dt * 16; playerGroup.rotation.z = Math.sin(walkTime) * 0.18;
@@ -2906,6 +2953,7 @@ function animate() {
     if (isHost && Object.keys(botPlayers).length) updateBots(dt, now);
     Object.values(remotePlayers).forEach(rp => {
         rp.mesh.position.lerp(rp.targetPos, 0.25); rp.mesh.rotation.y = lerpAngle(rp.mesh.rotation.y, rp.targetRot, 0.25);
+        animateWibbleyHat(rp.mesh, now);
         updateCombatSpatula(rp.mesh, now);
         if (rp.isRainbow && rp.mat) rp.mat.color.setHSL((now * 0.00035) % 1, 0.9, 0.55);
         else if (rp.isEthan && rp.mat) updateEthanGlow(rp.mat, now);
