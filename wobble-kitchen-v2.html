@@ -252,8 +252,8 @@ let selectedHat = ownedHats.has(localStorage.getItem('wobble-kitchen-equipped-ha
 let botPlayers = {};
 
 // --- MINIGAMES & 2-MINUTE AUTO-ROTATION ---
-const MIN_MINIGAME_DELAY_SEC = 120;
-const MAX_MINIGAME_DELAY_SEC = 120;
+const MIN_MINIGAME_DELAY_SEC = 60;
+const MAX_MINIGAME_DELAY_SEC = 60;
 const MINIGAME_MODES = ['crumbs', 'koth', 'lava', 'hide', 'tag', 'combat'];
 let activeMinigame = null, mgEndTime = 0, nextAutoMgTime = 0, mgInterval = null;
 let crumbs = [], kothRingMesh = null, lavaMesh = null, lavaHeight = -2, lavaAlive = true;
