@@ -1585,6 +1585,9 @@ function updateBots(dt, now) {
         const nextZ = player.mesh.position.z + (distance > 0.1 ? dz / distance * step : 0);
         let nextY = currentY + Math.sign(dy) * Math.min(Math.abs(dy), (activeMinigame ? Math.max(speed * 2, 8) : speed) * dt);
         let moveX = nextX, moveZ = nextZ;
+        const collisionAdjusted = resolveBotPlayerCollisions(id, moveX, nextY, moveZ);
+        moveX = collisionAdjusted.x;
+        moveZ = collisionAdjusted.z;
         if (!isBotPositionClear(moveX, moveZ, nextY)) {
             if (isBotPositionClear(moveX, player.mesh.position.z, currentY)) {
                 moveZ = player.mesh.position.z;
@@ -1621,6 +1624,50 @@ function updateBots(dt, now) {
         player.isMoving = true;
         collectBotCrumbs(id);
     });
+}
+
+function resolveBotPlayerCollisions(botId, x, y, z) {
+    const minDistance = 0.95;
+    for (const [otherId, other] of Object.entries(remotePlayers)) {
+        if (otherId === botId) continue;
+        if ((activeMinigame === 'hide' && hideSeek?.foundIds.includes(otherId)) ||
+            (activeMinigame === 'combat' && !isCombatAlive(otherId)) ||
+            (activeMinigame === 'lava' && botPlayers[otherId] && !botPlayers[otherId].lavaAlive)) continue;
+        const otherPos = other.mesh.position;
+        if (y + 1.8 <= otherPos.y || y >= otherPos.y + 1.8) continue;
+        let dx = x - otherPos.x, dz = z - otherPos.z;
+        const distance = Math.hypot(dx, dz);
+        if (distance >= minDistance) continue;
+        if (distance < 0.001) {
+            dx = botId < otherId ? -1 : 1;
+            dz = 0;
+        } else {
+            dx /= distance;
+            dz /= distance;
+        }
+        const overlap = minDistance - distance;
+        x += dx * overlap;
+        z += dz * overlap;
+    }
+
+    const playerPosY = playerPos.y;
+    if (y + 1.8 > playerPosY && y < playerPosY + 1.8) {
+        let dx = x - playerPos.x, dz = z - playerPos.z;
+        const distance = Math.hypot(dx, dz);
+        if (distance < minDistance) {
+            if (distance < 0.001) {
+                dx = botId < myId ? -1 : 1;
+                dz = 0;
+            } else {
+                dx /= distance;
+                dz /= distance;
+            }
+            const overlap = minDistance - distance;
+            x += dx * overlap;
+            z += dz * overlap;
+        }
+    }
+    return { x, z };
 }
 
 function addBox(w, h, d, x, y, z, color, col = true) {
@@ -1779,11 +1826,6 @@ function buildGiantKitchen() {
     addBox(12, 1.5, 6, 10, 18.75, -85, 0xe2e8f0);
     addBox(12, 1.5, 6, 10, 18.75, -71, 0xe2e8f0);
     addBox(14, 8.5, 9, -28, 23.75, -78, 0x1a202c);
-    addBox(8, 5, 0.15, -28, 22.5, -73.38, 0x4a5568, false);
-    addBox(8, 0.35, 0.2, -28, 25.2, -73.3, 0xa0aec0, false);
-    addCyl(0.35, 0.35, 0.3, -32, 27.1, -73.25, 0xf6e05e, false, 8);
-    addCyl(0.35, 0.35, 0.3, -28, 27.1, -73.25, 0xf6e05e, false, 8);
-    addCyl(0.35, 0.35, 0.3, -24, 27.1, -73.25, 0xf6e05e, false, 8);
     addCyl(2.4, 1.8, 6.5, -15, 22.75, -76, 0x90cdf4);
     addBox(16, 1.2, 12, 26, 19.2, -77, 0x718096); addBox(12, 1.2, 9, 46, 20.1, -77, 0x48bb78);
     // Steel basin walls and a recessed, bouncy sink floor.
@@ -1903,7 +1945,7 @@ function resolveCollisions(pos, vel) {
 }
 
 function resolvePlayerCollisions(pos, vel) {
-    if (!activeMinigame || (activeMinigame === 'lava' && !lavaAlive) ||
+    if ((activeMinigame === 'lava' && !lavaAlive) ||
         (activeMinigame === 'hide' && hideSeek?.foundIds.includes(myId)) ||
         (activeMinigame === 'combat' && !isCombatAlive(myId))) return;
     const minDistance = 0.95, minDistanceSq = minDistance * minDistance;
@@ -1911,6 +1953,7 @@ function resolvePlayerCollisions(pos, vel) {
     Object.entries(remotePlayers).forEach(([id, remote]) => {
         if (activeMinigame === 'hide' && hideSeek?.foundIds.includes(id)) return;
         if (activeMinigame === 'combat' && !isCombatAlive(id)) return;
+        if (activeMinigame === 'lava' && botPlayers[id] && !botPlayers[id].lavaAlive) return;
         const otherPos = remote.mesh.position;
         const otherHeight = 1.8;
         if (pos.y + playerHeight <= otherPos.y || pos.y >= otherPos.y + otherHeight) return;
