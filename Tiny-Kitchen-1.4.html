@@ -458,7 +458,7 @@ function isRainbowSecret(name) { return (name || "").trim().toLowerCase() === "b
 function isEthanGlow(name) { return (name || "").trim().toLowerCase() === "ethan"; }
 function isRoboWibbley(name) { return (name || "").trim().toLowerCase() === "robo-wibbley"; }
 function updateEthanGlow(material, now) {
-    const hue = (now * 0.00035) % 1;
+    const hue = 0.58 + ((Math.sin(now * 0.0012) + 1) / 2) * 0.08;
     material.color.setHSL(hue, 1, 0.55);
     material.emissive.setHSL(hue, 1, 0.18);
     material.emissiveIntensity = 0.65 + Math.sin(now * 0.006) * 0.25;
