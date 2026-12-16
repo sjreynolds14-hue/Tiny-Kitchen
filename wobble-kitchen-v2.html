@@ -61,6 +61,28 @@
         button:hover { filter: brightness(1.1); }
         .btn-host { background: #38a169; color: white; }
         .btn-join { background: #3182ce; color: white; }
+        .btn-shop { background: #d69e2e; color: #1a202c; margin-top: 12px; }
+
+        #hat-shop {
+            display: none; position: fixed; inset: 0; z-index: 200; padding: 20px;
+            align-items: center; justify-content: center; background: rgba(8, 12, 22, 0.82);
+        }
+        .shop-panel {
+            width: min(760px, 100%); max-height: 90vh; overflow-y: auto;
+            background: #1a202c; border: 2px solid #d69e2e; border-radius: 18px; padding: 22px; color: white;
+        }
+        .shop-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
+        .shop-header h2 { color: #ffca28; font-size: 24px; }
+        #shop-balance { color: #68d391; font-weight: 800; margin-bottom: 16px; }
+        .shop-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; }
+        .hat-card { background: #2d3748; border: 1px solid #4a5568; border-radius: 12px; padding: 14px; text-align: center; }
+        .hat-preview { height: 88px; margin-bottom: 6px; border-radius: 8px; overflow: hidden; background: radial-gradient(circle, #4a5568, #1a202c); }
+        .hat-preview canvas { display: block; width: 100%; height: 100%; }
+        .hat-card h3 { color: #fbd38d; margin: 4px 0; }
+        .hat-card p { color: #cbd5e0; font-size: 12px; min-height: 30px; margin-bottom: 10px; }
+        .hat-card button { padding: 9px 6px; font-size: 11px; background: #38a169; color: white; }
+        .hat-card button:disabled { background: #4a5568; color: #cbd5e0; cursor: default; }
+        .shop-close { width: auto; padding: 8px 12px; background: #4a5568; color: white; }
 
         .divider { margin: 16px 0; border-top: 1px solid #4a5568; position: relative; text-align: center; }
         .divider span { background: #1a202c; padding: 0 10px; position: relative; top: -10px; font-size: 11px; font-weight: 800; color: #a0aec0; }
@@ -82,12 +104,6 @@
         #mg-desc { font-size: 12px; color: #e2e8f0; margin-top: 2px; }
         #mg-timer { font-size: 18px; font-weight: 900; color: #68d391; margin-top: 4px; }
 
-        #host-mg-controls { display: none; gap: 6px; pointer-events: auto; flex-wrap: wrap; justify-content: center; }
-        .mg-btn { width: auto; padding: 6px 12px; font-size: 11px; border-radius: 10px; background: #2d3748; color: #ffca28; border: 1px solid #ffca28; }
-        .mg-btn:hover { background: #ffca28; color: #1a202c; }
-        .mg-btn.stop { border-color: #fc8181; color: #fc8181; }
-        .mg-btn.stop:hover { background: #fc8181; color: #1a202c; }
-
         #leaderboard {
             position: absolute; top: 65px; right: 15px; background: rgba(0,0,0,0.7);
             border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; padding: 10px 14px; color: white; min-width: 180px; font-size: 13px;
@@ -100,6 +116,7 @@
         #messages { height: 140px; overflow-y: auto; background: rgba(0,0,0,0.65); padding: 10px; border-radius: 8px; color: white; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
         #chat-input { padding: 10px; border-radius: 8px; border: none; margin-bottom: 0; background: rgba(0,0,0,0.85); color: white; outline: none; font-size: 13px; }
         #controls-hint { position: absolute; bottom: 20px; right: 20px; background: rgba(0,0,0,0.65); color: #cbd5e0; padding: 12px; border-radius: 8px; font-size: 12px; line-height: 1.6; }
+        #title-screen { overflow-y: auto; }
     </style>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
@@ -144,26 +161,32 @@
                 <label for="room-code-input">8-Digit Server Code</label>
                 <input type="text" id="room-code-input" placeholder="00000000" maxlength="8" inputmode="numeric" style="text-align: center; letter-spacing: 4px; font-size: 20px;">
                 <button class="btn-join" onclick="joinGame()">Join Server</button>
+                <button class="btn-shop" onclick="openHatShop()">Hat Shop · <span id="menu-points">0</span> points</button>
             </div>
             <div id="status"></div>
         </div>
     </div>
 </div>
 
+<div id="hat-shop" role="dialog" aria-modal="true" aria-labelledby="shop-title">
+    <div class="shop-panel">
+        <div class="shop-header">
+            <h2 id="shop-title">Wobbler Hat Shop</h2>
+            <button class="shop-close" onclick="closeHatShop()">Close</button>
+        </div>
+        <div id="shop-balance">Your points: 0</div>
+        <div id="hat-shop-items" class="shop-grid"></div>
+    </div>
+</div>
+
 <div id="hud">
     <div id="top-bar">
-        <div class="pill">Code: <strong id="display-room" style="color: #ffca28; letter-spacing: 2px; user-select: text;">--------</strong></div>
+        <div class="pill">Code: <strong id="display-room" style="color: #ffca28; letter-spacing: 2px; user-select: text;">--------</strong> · Points: <strong id="points-display" style="color: #68d391;">0</strong></div>
         <div id="minigame-hud">
             <div id="minigame-banner">
                 <div id="mg-title">Free Roam Kitchen</div>
                 <div id="mg-desc">Next minigame starts automatically!</div>
-                <div id="mg-timer">Next in 3:00</div>
-            </div>
-            <div id="host-mg-controls">
-                <button class="mg-btn" onclick="hostStartMinigame('crumbs')">Crumb Rush</button>
-                <button class="mg-btn" onclick="hostStartMinigame('koth')">King of Fridge</button>
-                <button class="mg-btn" onclick="hostStartMinigame('lava')">Floor is Lava</button>
-                <button class="mg-btn stop" onclick="hostStopMinigame()">End Now</button>
+                <div id="mg-timer">Next game soon</div>
             </div>
         </div>
         <button id="mic-btn" onclick="toggleMic()">Mic: OFF</button>
@@ -184,6 +207,8 @@
         Click screen to lock mouse<br>
         <strong>WASD</strong> - Move &amp; Wobble<br>
         <strong>SPACE</strong> - Jump<br>
+        Find the floor mouse hole to visit the lounge<br>
+        Follow the blue pad there to return<br>
         <strong>ESC</strong> - Unlock cursor<br>
         <strong>ENTER</strong> - Chat
     </div>
@@ -195,15 +220,34 @@
 // --- STATE ---
 let peer, myId, myName = "Wobbler", myColor = '#e53e3e', selectedColorLabel = 'Red', isHost = false, inGame = false;
 let connections = {}, remotePlayers = {}, localStream = null, micEnabled = false, myScore = 0;
+const HATS = {
+    none: { name: "No Hat", price: 0, color: 0xffffff },
+    chef: { name: "Tiny Chef", price: 60, color: 0xf7fafc },
+    crown: { name: "Snack Crown", price: 120, color: 0xffca28 },
+    wizard: { name: "Kitchen Wizard", price: 180, color: 0x805ad5 },
+    cowboy: { name: "Cowboy Lid", price: 240, color: 0x9c5b2e },
+    party: { name: "Party Cone", price: 300, color: 0xf56565 }
+};
+let wallet = Math.max(0, Number(localStorage.getItem('wobble-kitchen-points')) || 0);
+let ownedHats;
+try {
+    const savedHats = JSON.parse(localStorage.getItem('wobble-kitchen-owned-hats') || '["none"]');
+    ownedHats = new Set(['none', ...(Array.isArray(savedHats) ? savedHats.filter(id => HATS[id]) : [])]);
+} catch (error) {
+    ownedHats = new Set(['none']);
+}
+let selectedHat = ownedHats.has(localStorage.getItem('wobble-kitchen-equipped-hat')) ? localStorage.getItem('wobble-kitchen-equipped-hat') : 'none';
 
 // --- MINIGAMES & 3-MINUTE AUTO-ROTATION ---
-const AUTO_ROTATION_SEC = 180; // 3 minutes
-const MINIGAME_MODES = ['crumbs', 'koth', 'lava'];
-let nextModeIndex = 0;
+const MIN_MINIGAME_DELAY_SEC = 90;
+const MAX_MINIGAME_DELAY_SEC = 180;
+const MINIGAME_MODES = ['crumbs', 'koth', 'lava', 'hide'];
 let activeMinigame = null, mgEndTime = 0, nextAutoMgTime = 0, mgInterval = null;
 let crumbs = [], kothRingMesh = null, lavaMesh = null, lavaHeight = -2, lavaAlive = true;
+let hideSeek = null;
 
 function isRainbowSecret(name) { return (name || "").trim().toLowerCase() === "bamalamadingdong"; }
+function isRoboWobbler(name) { return (name || "").trim().toLowerCase() === "robo-wobbler"; }
 function setStatus(msg) { document.getElementById('status').innerText = msg; }
 function generate8DigitCode() { return Math.floor(10000000 + Math.random() * 90000000).toString(); }
 
@@ -245,9 +289,8 @@ async function startHost() {
     peer.on('open', (id) => {
         myId = id; isHost = true;
         enterGame(roomCode);
-        document.getElementById('host-mg-controls').style.display = 'flex';
         scheduleNextAutoMinigame();
-        addChatMessage("System", `Hosted! Code: ${roomCode}. Minigames auto-start every 3 minutes!`, "#68d391");
+        addChatMessage("System", `Hosted! Code: ${roomCode}. Minigames start at random intervals!`, "#68d391");
     });
     peer.on('connection', setupConnection);
     peer.on('call', handleIncomingCall);
@@ -291,10 +334,10 @@ function handleCallStream(call) {
 function setupConnection(conn) {
     conn.on('open', () => {
         connections[conn.peer] = conn;
-        conn.send({ type: 'intro', name: myName, color: myColor, score: myScore, peers: Object.keys(connections) });
+        conn.send({ type: 'intro', name: myName, color: myColor, score: myScore, hat: selectedHat, peers: Object.keys(connections) });
         if (isHost) {
             if (activeMinigame) {
-                conn.send({ type: 'mg_start', mode: activeMinigame, endTime: mgEndTime, crumbs: crumbs.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z, active: c.active })) });
+                conn.send({ type: 'mg_start', mode: activeMinigame, endTime: mgEndTime, crumbs: crumbs.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z, active: c.active })), hideSeek });
             } else {
                 conn.send({ type: 'mg_schedule', nextTime: nextAutoMgTime });
             }
@@ -305,7 +348,7 @@ function setupConnection(conn) {
     conn.on('data', (data) => {
         if (data.type === 'intro') {
             addChatMessage("System", `${data.name} joined!`, "#63b3ed");
-            spawnRemotePlayer(conn.peer, data.name, data.color, data.score || 0);
+            spawnRemotePlayer(conn.peer, data.name, data.color, data.score || 0, data.hat || 'none');
             updateLeaderboard();
             if (data.peers) {
                 data.peers.forEach(pId => {
@@ -325,10 +368,15 @@ function setupConnection(conn) {
         } else if (data.type === 'score' && remotePlayers[conn.peer]) {
             remotePlayers[conn.peer].score = data.score;
             updateLeaderboard();
+        } else if (data.type === 'hat' && remotePlayers[conn.peer]) {
+            remotePlayers[conn.peer].hat = data.hat;
+            setWobblerHat(remotePlayers[conn.peer].mesh, data.hat);
         } else if (data.type === 'mg_start') {
-            applyMinigameStart(data.mode, data.endTime, data.crumbs);
+            applyMinigameStart(data.mode, data.endTime, data.crumbs, data.hideSeek);
         } else if (data.type === 'mg_stop') {
             applyMinigameStop(data.winnerText, data.nextTime);
+        } else if (data.type === 'hide_tag') {
+            applyHideSeekTag(data.targetId, data.seekerId);
         } else if (data.type === 'mg_schedule') {
             nextAutoMgTime = data.nextTime;
         } else if (data.type === 'crumb_taken') {
@@ -351,7 +399,169 @@ function setupConnection(conn) {
 }
 
 function broadcast(data) { Object.values(connections).forEach(c => { if (c.open) c.send(data); }); }
-function addScore(pts) { myScore += pts; updateLeaderboard(); broadcast({ type: 'score', score: myScore }); }
+function addScore(pts) {
+    myScore += pts;
+    wallet += pts;
+    localStorage.setItem('wobble-kitchen-points', wallet);
+    updateWalletDisplay();
+    updateLeaderboard();
+    broadcast({ type: 'score', score: myScore });
+}
+
+function updateWalletDisplay() {
+    document.getElementById('menu-points').innerText = wallet;
+    document.getElementById('points-display').innerText = wallet;
+    document.getElementById('shop-balance').innerText = `Your points: ${wallet}`;
+}
+
+function renderHatShop() {
+    const container = document.getElementById('hat-shop-items');
+    if (!container.dataset.rendered) {
+        container.innerHTML = Object.entries(HATS).map(([id, hat]) => {
+            const description = id === 'none' ? 'Equip with no hat.' : `${hat.price} minigame points`;
+            return `<div class="hat-card"><div class="hat-preview" data-hat-preview="${id}"></div><h3>${hat.name}</h3><p>${description}</p><button data-hat-id="${id}"></button></div>`;
+        }).join('');
+        container.querySelectorAll('button[data-hat-id]').forEach(button => {
+            button.addEventListener('click', () => purchaseOrEquipHat(button.dataset.hatId));
+        });
+        container.dataset.rendered = 'true';
+        initializeHatPreviews(container);
+    }
+    container.querySelectorAll('button[data-hat-id]').forEach(button => {
+        const id = button.dataset.hatId;
+        const equipped = selectedHat === id;
+        const owned = ownedHats.has(id);
+        button.disabled = equipped;
+        button.innerText = equipped ? 'Equipped' : owned ? 'Equip' : `Buy · ${HATS[id].price} points`;
+    });
+}
+
+let hatPreviewScenes = [], hatPreviewAnimationStarted = false;
+function initializeHatPreviews(container) {
+    container.querySelectorAll('.hat-preview').forEach(preview => {
+        const id = preview.dataset.hatPreview;
+        const canvas = document.createElement('canvas');
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = 140 * pixelRatio;
+        canvas.height = 88 * pixelRatio;
+        preview.appendChild(canvas);
+        const context = canvas.getContext('2d');
+        context.scale(pixelRatio, pixelRatio);
+        hatPreviewScenes.push({ id, canvas, context });
+    });
+    if (!hatPreviewAnimationStarted) {
+        hatPreviewAnimationStarted = true;
+        animateHatPreviews();
+    }
+}
+
+function drawHatPreview(preview, angle) {
+    const ctx = preview.context;
+    const color = '#' + HATS[preview.id].color.toString(16).padStart(6, '0');
+    const outline = '#202938';
+    const facet = preview.id === 'chef' ? '#d9e2ec' : preview.id === 'cowboy' ? '#c17a43' : '#fbd38d';
+    ctx.clearRect(0, 0, 140, 88);
+    ctx.save();
+    ctx.translate(70, 0);
+    ctx.scale(Math.cos(angle), 1);
+    ctx.translate(-70, 0);
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = outline;
+    ctx.fillStyle = color;
+
+    const polygon = points => {
+        ctx.beginPath();
+        ctx.moveTo(points[0][0], points[0][1]);
+        points.slice(1).forEach(point => ctx.lineTo(point[0], point[1]));
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+    };
+    const brim = (y, rx, ry) => {
+        ctx.beginPath();
+        ctx.ellipse(70, y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+    };
+
+    if (preview.id === 'none') {
+        ctx.fillStyle = '#e53e3e';
+        ctx.beginPath(); ctx.arc(70, 49, 23, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(62, 46, 4, 0, Math.PI * 2); ctx.arc(78, 46, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#202938';
+        ctx.beginPath(); ctx.arc(62, 46, 1.8, 0, Math.PI * 2); ctx.arc(78, 46, 1.8, 0, Math.PI * 2); ctx.fill();
+    } else if (preview.id === 'chef') {
+        brim(58, 30, 7);
+        polygon([[47, 56], [49, 34], [57, 27], [64, 32], [70, 23], [77, 31], [85, 27], [92, 36], [93, 56]]);
+        ctx.fillStyle = facet;
+        ctx.fillRect(51, 49, 38, 7);
+    } else if (preview.id === 'crown') {
+        polygon([[42, 57], [46, 35], [59, 45], [69, 25], [80, 44], [94, 34], [98, 57]]);
+        ctx.fillStyle = facet;
+        ctx.fillRect(44, 54, 52, 9);
+    } else if (preview.id === 'wizard' || preview.id === 'party') {
+        brim(59, 31, 7);
+        polygon([[49, 55], [63, 24], [69, 11], [76, 29], [91, 55]]);
+        ctx.fillStyle = facet;
+        polygon([[63, 24], [69, 11], [76, 29], [72, 34]]);
+        if (preview.id === 'wizard') {
+            ctx.fillStyle = '#ffca28';
+            ctx.beginPath(); ctx.arc(68, 43, 3, 0, Math.PI * 2); ctx.fill();
+        } else {
+            ctx.fillStyle = '#ffca28';
+            ctx.beginPath(); ctx.arc(69, 11, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+    } else if (preview.id === 'cowboy') {
+        brim(55, 37, 9);
+        polygon([[53, 52], [55, 34], [62, 29], [78, 29], [85, 35], [87, 52]]);
+        ctx.fillStyle = '#f6e05e';
+        ctx.fillRect(61, 38, 18, 5);
+    }
+    ctx.restore();
+}
+
+function animateHatPreviews() {
+    requestAnimationFrame(animateHatPreviews);
+    if (document.getElementById('hat-shop').style.display !== 'flex') return;
+    const spin = performance.now() * 0.0004;
+    hatPreviewScenes.forEach((preview, index) => drawHatPreview(preview, spin + index * 0.5));
+}
+
+function openHatShop() {
+    updateWalletDisplay();
+    renderHatShop();
+    document.getElementById('hat-shop').style.display = 'flex';
+}
+
+function closeHatShop() { document.getElementById('hat-shop').style.display = 'none'; }
+
+function purchaseOrEquipHat(id) {
+    const hat = HATS[id];
+    if (!hat) return;
+    if (!ownedHats.has(id)) {
+        if (wallet < hat.price) {
+            document.getElementById('shop-balance').innerText = `Not enough points — earn ${hat.price - wallet} more in minigames.`;
+            return;
+        }
+        wallet -= hat.price;
+        ownedHats.add(id);
+        localStorage.setItem('wobble-kitchen-points', wallet);
+        localStorage.setItem('wobble-kitchen-owned-hats', JSON.stringify([...ownedHats]));
+    }
+    selectedHat = id;
+    localStorage.setItem('wobble-kitchen-equipped-hat', id);
+    if (previewWobbler) setWobblerHat(previewWobbler.group, id);
+    if (playerGroup) {
+        setWobblerHat(playerGroup, id);
+        broadcast({ type: 'hat', hat: id });
+    }
+    updateWalletDisplay();
+    renderHatShop();
+}
+
+updateWalletDisplay();
 
 function updateLeaderboard() {
     const entries = [{ name: myName + " (You)", score: myScore, color: myColor }, ...Object.values(remotePlayers).map(rp => ({ name: rp.name, score: rp.score || 0, color: rp.color }))];
@@ -371,7 +581,8 @@ const CRUMB_LOCATIONS = [
 ];
 
 function scheduleNextAutoMinigame() {
-    nextAutoMgTime = Date.now() + AUTO_ROTATION_SEC * 1000;
+    const delay = MIN_MINIGAME_DELAY_SEC + Math.floor(Math.random() * (MAX_MINIGAME_DELAY_SEC - MIN_MINIGAME_DELAY_SEC + 1));
+    nextAutoMgTime = Date.now() + delay * 1000;
     if (isHost) broadcast({ type: 'mg_schedule', nextTime: nextAutoMgTime });
 }
 
@@ -387,22 +598,66 @@ function hostStartMinigame(mode) {
     if (activeMinigame) hostStopMinigame(true);
     const endTime = Date.now() + (mode === 'lava' ? 50 : 60) * 1000;
     const crumbData = mode === 'crumbs' ? CRUMB_LOCATIONS.map((p, id) => ({ id, ...p, active: true })) : [];
-    applyMinigameStart(mode, endTime, crumbData);
-    broadcast({ type: 'mg_start', mode, endTime, crumbs: crumbData });
+    const hideSeekData = mode === 'hide' ? createHideSeekRound() : null;
+    applyMinigameStart(mode, endTime, crumbData, hideSeekData);
+    broadcast({ type: 'mg_start', mode, endTime, crumbs: crumbData, hideSeek: hideSeekData });
+}
+
+function createHideSeekRound() {
+    const players = [myId, ...Object.keys(remotePlayers)];
+    return { seekerId: players[Math.floor(Math.random() * players.length)], foundIds: [] };
+}
+
+function playerPositionForId(id) {
+    return id === myId ? playerPos : remotePlayers[id]?.mesh.position || null;
+}
+
+function applyHideSeekTag(targetId, seekerId) {
+    if (!hideSeek || hideSeek.foundIds.includes(targetId)) return;
+    hideSeek.foundIds.push(targetId);
+    if (targetId === myId) {
+        setWobblerGhost(playerGroup, true);
+        addChatMessage("Hide and Seek", "You were found! Spectating as a ghost.", "#cbd5e0");
+    } else if (remotePlayers[targetId]) {
+        setWobblerGhost(remotePlayers[targetId].mesh, true);
+    }
+    if (seekerId === myId) addScore(10);
+}
+
+function updateHideSeekTags() {
+    if (!isHost || !hideSeek) return;
+    const seekerPos = playerPositionForId(hideSeek.seekerId);
+    if (!seekerPos) return;
+    const playerIds = [myId, ...Object.keys(remotePlayers)];
+    for (const targetId of playerIds) {
+        if (targetId === hideSeek.seekerId || hideSeek.foundIds.includes(targetId)) continue;
+        const targetPos = playerPositionForId(targetId);
+        if (!targetPos) continue;
+        const dx = seekerPos.x - targetPos.x, dy = seekerPos.y - targetPos.y, dz = seekerPos.z - targetPos.z;
+        if (dx * dx + dy * dy + dz * dz <= 4.84) {
+            applyHideSeekTag(targetId, hideSeek.seekerId);
+            broadcast({ type: 'hide_tag', targetId, seekerId: hideSeek.seekerId });
+        }
+    }
+    const hiders = playerIds.filter(id => id !== hideSeek.seekerId);
+    if (hiders.length && hiders.every(id => hideSeek.foundIds.includes(id))) hostStopMinigame(false);
 }
 
 function hostStopMinigame(silent = false) {
     if (!isHost || !activeMinigame) return;
     const entries = [{ name: myName, score: myScore }, ...Object.values(remotePlayers).map(r => ({ name: r.name, score: r.score || 0 }))].sort((a, b) => b.score - a.score);
     const winnerText = entries.length ? `Winner: ${entries[0].name} (${entries[0].score} pts)!` : "Minigame ended!";
-    nextAutoMgTime = Date.now() + AUTO_ROTATION_SEC * 1000;
+    scheduleNextAutoMinigame();
     applyMinigameStop(silent ? null : winnerText, nextAutoMgTime);
     broadcast({ type: 'mg_stop', winnerText: silent ? null : winnerText, nextTime: nextAutoMgTime });
 }
 
-function applyMinigameStart(mode, endTime, crumbData) {
+function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null) {
     clearMinigameObjects();
+    if (playerGroup) setWobblerGhost(playerGroup, false);
+    Object.values(remotePlayers).forEach(rp => setWobblerGhost(rp.mesh, false));
     activeMinigame = mode; mgEndTime = endTime; myScore = 0;
+    hideSeek = hideSeekData ? { seekerId: hideSeekData.seekerId, foundIds: [...hideSeekData.foundIds] } : null;
     Object.values(remotePlayers).forEach(rp => rp.score = 0);
     updateLeaderboard();
 
@@ -429,16 +684,24 @@ function applyMinigameStart(mode, endTime, crumbData) {
         titleEl.innerText = "The Floor is Lava";
         descEl.innerText = "Climb high onto counters & appliances!";
         addChatMessage("Minigame", "THE FLOOR IS LAVA started!", "#fc8181");
-        playerPos.set((Math.random() - 0.5) * 16, 1, 18); playerVel.set(0, 0, 0);
         lavaHeight = 0.2; lavaAlive = true;
+        if (playerGroup) setWobblerGhost(playerGroup, false);
         lavaMesh = new THREE.Mesh(new THREE.PlaneGeometry(180, 180), new THREE.MeshBasicMaterial({ color: 0xf56565, transparent: true, opacity: 0.78, side: THREE.DoubleSide }));
         lavaMesh.rotation.x = -Math.PI / 2; lavaMesh.position.y = lavaHeight; scene.add(lavaMesh);
+    } else if (mode === 'hide') {
+        titleEl.innerText = "Hide and Seek";
+        const seekerName = hideSeek?.seekerId === myId ? "you" : remotePlayers[hideSeek?.seekerId]?.name || "another player";
+        descEl.innerText = hideSeek?.seekerId === myId ? "You are the seeker! Find and tag the hiders." : `Hide from ${seekerName} and survive! (+1 point/sec)`;
+        addChatMessage("Hide and Seek", hideSeek?.seekerId === myId ? "You are the seeker!" : `${seekerName} is seeking. Hide!`, "#ffca28");
     }
 }
 
 function applyMinigameStop(winnerText, nextTime) {
     clearMinigameObjects();
     activeMinigame = null;
+    if (playerGroup) setWobblerGhost(playerGroup, false);
+    Object.values(remotePlayers).forEach(rp => setWobblerGhost(rp.mesh, false));
+    hideSeek = null;
     if (nextTime) nextAutoMgTime = nextTime;
     document.getElementById('mg-title').innerText = "Free Roam Kitchen";
     document.getElementById('mg-desc').innerText = winnerText || "Next minigame starts automatically!";
@@ -447,7 +710,7 @@ function applyMinigameStop(winnerText, nextTime) {
 
 function startMasterMinigameLoop() {
     if (mgInterval) clearInterval(mgInterval);
-    nextAutoMgTime = Date.now() + AUTO_ROTATION_SEC * 1000;
+    scheduleNextAutoMinigame();
     mgInterval = setInterval(() => {
         if (!inGame) return;
         const timerEl = document.getElementById('mg-timer');
@@ -462,6 +725,9 @@ function startMasterMinigameLoop() {
                 if (playerPos.y >= 51.5 && (dx * dx + dz * dz) <= 55) addScore(5);
             } else if (activeMinigame === 'lava' && lavaAlive) {
                 addScore(2);
+            } else if (activeMinigame === 'hide' && hideSeek) {
+                if (isHost) updateHideSeekTags();
+                if (activeMinigame === 'hide' && hideSeek && hideSeek.seekerId !== myId && !hideSeek.foundIds.includes(myId)) addScore(1);
             }
             if (isHost && remaining <= 0) hostStopMinigame(false);
         } else {
@@ -470,8 +736,8 @@ function startMasterMinigameLoop() {
             timerEl.innerText = "Next in " + formatTimeMMSS(waitSec);
 
             if (isHost && waitSec <= 0) {
-                const mode = MINIGAME_MODES[nextModeIndex % MINIGAME_MODES.length];
-                nextModeIndex++;
+                const modes = Object.keys(remotePlayers).length ? MINIGAME_MODES : MINIGAME_MODES.filter(mode => mode !== 'hide');
+                const mode = modes[Math.floor(Math.random() * modes.length)];
                 hostStartMinigame(mode);
             }
         }
@@ -496,9 +762,93 @@ window.addEventListener('keydown', (e) => {
 });
 
 // --- WOBBLER MESH ---
-function createWobblerMesh(colorHex, nameText) {
+function createLowPolyHat(id) {
+    const hat = HATS[id];
+    if (!hat || id === 'none') return null;
     const group = new THREE.Group();
-    const mat = new THREE.MeshStandardMaterial({ color: colorHex, flatShading: true, roughness: 0.6 });
+    const material = new THREE.MeshStandardMaterial({ color: hat.color, flatShading: true, roughness: 0.62 });
+    const add = (geometry, x, y, z, color = hat.color) => {
+        const mesh = new THREE.Mesh(geometry, color === hat.color ? material : new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.62 }));
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        group.add(mesh);
+    };
+    if (id === 'chef') {
+        add(new THREE.CylinderGeometry(0.38, 0.38, 0.11, 8), 0, 1.96, 0);
+        add(new THREE.DodecahedronGeometry(0.27, 0), -0.15, 2.15, 0);
+        add(new THREE.DodecahedronGeometry(0.27, 0), 0.15, 2.15, 0);
+        add(new THREE.DodecahedronGeometry(0.23, 0), 0, 2.28, 0);
+    } else if (id === 'crown') {
+        add(new THREE.CylinderGeometry(0.3, 0.39, 0.2, 6), 0, 2.04, 0);
+        for (let i = 0; i < 5; i++) {
+            const a = i * Math.PI * 2 / 5;
+            add(new THREE.ConeGeometry(0.105, 0.28, 4), Math.cos(a) * 0.31, 2.25, Math.sin(a) * 0.31);
+        }
+    } else if (id === 'wizard') {
+        add(new THREE.CylinderGeometry(0.43, 0.43, 0.08, 8), 0, 1.98, 0);
+        add(new THREE.ConeGeometry(0.38, 0.72, 6), 0, 2.35, 0);
+        add(new THREE.OctahedronGeometry(0.08, 0), 0.05, 2.17, -0.32, 0xffca28);
+    } else if (id === 'cowboy') {
+        add(new THREE.CylinderGeometry(0.52, 0.47, 0.08, 8), 0, 1.97, 0);
+        add(new THREE.CylinderGeometry(0.25, 0.28, 0.34, 7), 0, 2.17, 0);
+        add(new THREE.BoxGeometry(0.48, 0.07, 0.08), 0, 2.22, -0.27, 0xf6e05e);
+    } else if (id === 'party') {
+        add(new THREE.CylinderGeometry(0.4, 0.4, 0.07, 8), 0, 1.98, 0);
+        add(new THREE.ConeGeometry(0.34, 0.72, 5), 0, 2.35, 0);
+        add(new THREE.SphereGeometry(0.09, 6, 5), 0, 2.72, 0, 0xffca28);
+    }
+    return group;
+}
+
+function setWobblerHat(wobbler, id) {
+    if (wobbler.userData.hatMesh) wobbler.remove(wobbler.userData.hatMesh);
+    const hatMesh = createLowPolyHat(HATS[id] ? id : 'none');
+    if (hatMesh) {
+        hatMesh.position.y = -0.18;
+        wobbler.add(hatMesh);
+        wobbler.userData.hatMesh = hatMesh;
+    } else {
+        delete wobbler.userData.hatMesh;
+    }
+}
+
+function setWobblerGhost(wobbler, ghost) {
+    wobbler.traverse(object => {
+        if (object.userData && object.userData.ghostCastShadow === undefined) {
+            object.userData.ghostCastShadow = object.castShadow;
+        }
+        object.castShadow = ghost ? false : object.userData.ghostCastShadow;
+        if (!object.material) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach(material => {
+            if (ghost) {
+                if (!material.userData.ghostAppearance) {
+                    material.userData.ghostAppearance = {
+                        transparent: material.transparent,
+                        opacity: material.opacity,
+                        depthWrite: material.depthWrite
+                    };
+                }
+                material.transparent = true;
+                material.opacity = Math.min(material.opacity, 0.28);
+                material.depthWrite = false;
+            } else if (material.userData.ghostAppearance) {
+                Object.assign(material, material.userData.ghostAppearance);
+                delete material.userData.ghostAppearance;
+            }
+            material.needsUpdate = true;
+        });
+        if (!ghost && object.userData) delete object.userData.ghostCastShadow;
+    });
+}
+
+function createWobblerMesh(colorHex, nameText, hatId = selectedHat, playerName = nameText || '') {
+    const group = new THREE.Group();
+    const metallic = isRoboWobbler(playerName);
+    const mat = new THREE.MeshStandardMaterial({
+        color: metallic ? 0xd7dce1 : colorHex, flatShading: true,
+        roughness: metallic ? 0.2 : 0.6, metalness: metallic ? 0.38 : 0
+    });
 
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.42, 1.1, 7), mat);
     body.position.y = 0.85; body.castShadow = true; group.add(body);
@@ -512,6 +862,7 @@ function createWobblerMesh(colorHex, nameText) {
     const rEye = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 6), eyeMat); rEye.position.set(0.13, 1.65, -0.25);
     const rPup = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 6), pupMat); rPup.position.set(0.11, 1.63, -0.33);
     group.add(lEye, lPup, rEye, rPup);
+    setWobblerHat(group, hatId);
 
     const armGeo = new THREE.CylinderGeometry(0.08, 0.07, 0.75, 5); armGeo.translate(0, -0.3, 0);
     const lArm = new THREE.Mesh(armGeo, mat); lArm.position.set(-0.42, 1.32, 0); lArm.rotation.z = -0.32; group.add(lArm);
@@ -542,10 +893,18 @@ function updatePreviewLabel() {
     if (isRainbowSecret(typedName)) {
         labelEl.innerText = "RAINBOW WOBBLER";
         labelEl.style.color = "#ffca28";
+    } else if (isRoboWobbler(typedName)) {
+        labelEl.innerText = "METALLIC ROBO-WOBBLER";
+        labelEl.style.color = "#cbd5e0";
     } else {
         labelEl.innerText = selectedColorLabel + " Wobbler";
         labelEl.style.color = "#cbd5e0";
-        if (previewWobbler) previewWobbler.mat.color.set(myColor);
+    }
+    if (previewWobbler) {
+        const metallic = isRoboWobbler(typedName);
+        previewWobbler.mat.color.set(metallic ? 0xd7dce1 : myColor);
+        previewWobbler.mat.metalness = metallic ? 0.38 : 0;
+        previewWobbler.mat.roughness = metallic ? 0.2 : 0.6;
     }
 }
 document.getElementById('username').addEventListener('input', updatePreviewLabel);
@@ -577,7 +936,7 @@ function initCharacterPreview() {
     ped.position.y = -0.1;
     previewScene.add(ped);
 
-    previewWobbler = createWobblerMesh(myColor, null);
+    previewWobbler = createWobblerMesh(myColor, null, selectedHat, document.getElementById('username').value);
     previewScene.add(previewWobbler.group);
 
     function animatePreview() {
@@ -616,17 +975,18 @@ document.querySelectorAll('.color-btn').forEach(btn => {
 });
 
 // --- MAIN 3D WORLD ---
-let scene, camera, renderer, colliders = [];
+let scene, camera, renderer, colliders = [], trampolines = [];
 let playerGroup, leftArm, rightArm, leftLeg, rightLeg, playerMat;
 let playerPos = new THREE.Vector3(0, 1, 15), playerVel = new THREE.Vector3(0, 0, 0);
+let trampolineMomentum = new THREE.Vector3();
 let yaw = 0, pitch = 0.2, charYaw = 0, onGround = false, keys = {}, walkTime = 0;
 
-function spawnRemotePlayer(id, name, color, score = 0) {
+function spawnRemotePlayer(id, name, color, score = 0, hatId = 'none') {
     if (remotePlayers[id]) return;
-    const w = createWobblerMesh(color, name);
+    const w = createWobblerMesh(color, name, hatId, name);
     scene.add(w.group);
     remotePlayers[id] = {
-        name, color, score, mesh: w.group, lArm: w.lArm, rArm: w.rArm, lLeg: w.lLeg, rLeg: w.rLeg, mat: w.mat,
+        name, color, score, hat: hatId, mesh: w.group, lArm: w.lArm, rArm: w.rArm, lLeg: w.lLeg, rLeg: w.rLeg, mat: w.mat,
         isRainbow: isRainbowSecret(name), targetPos: new THREE.Vector3(0, 0, 15), targetRot: 0, isMoving: false, phase: 0
     };
 }
@@ -643,22 +1003,120 @@ function addCyl(rt, rb, h, x, y, z, color, col = true, segs = 8) {
     if (col) { const r = Math.max(rt, rb); colliders.push({ minX: x - r, maxX: x + r, minY: y - h/2, maxY: y + h/2, minZ: z - r, maxZ: z + r }); }
 }
 
+function addTrampoline(x, z, color, launchX, launchZ, baseY = 0, bounceVelocity = 45) {
+    addCyl(2.2, 2.2, 0.48, x, baseY + 0.24, z, 0x4a5568, true, 10);
+    const surface = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.05, 2.05, 0.07, 12),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.48, flatShading: true })
+    );
+    surface.position.set(x, baseY + 0.515, z);
+    surface.castShadow = true;
+    scene.add(surface);
+    const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(2.04, 0.1, 5, 12),
+        new THREE.MeshStandardMaterial({ color: 0xf7fafc, flatShading: true })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(x, baseY + 0.56, z);
+    scene.add(ring);
+    trampolines.push({ x, z, radius: 1.8, top: baseY + 0.48, launchX, launchZ, bounceVelocity, mesh: surface });
+}
+
+function addFloorTile(width, depth, x, z, texture) {
+    const tileTexture = texture.clone();
+    tileTexture.repeat.set(width / 10, depth / 10);
+    tileTexture.needsUpdate = true;
+    const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(width, depth),
+        new THREE.MeshStandardMaterial({ map: tileTexture, roughness: 0.82 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(x, 0, z);
+    floor.receiveShadow = true;
+    scene.add(floor);
+}
+
+function isInLounge(pos) {
+    return pos.x > 185 && pos.x < 315 && pos.z > -65 && pos.z < 65;
+}
+
+function isOverMouseHole(pos) {
+    return pos.x > 63 && pos.x < 73 && pos.z > 53 && pos.z < 63;
+}
+
+function enterMouseLounge() {
+    playerPos.set(250, 0, 30);
+    playerVel.set(0, 0, 0);
+    trampolineMomentum.set(0, 0, 0);
+    playerGroup.scale.setScalar(6);
+    addChatMessage("System", "You found the mouse-hole lounge! The blue pad returns to the kitchen.", "#63b3ed");
+}
+
+function leaveMouseLounge() {
+    playerPos.set(60, 0, 58);
+    playerVel.set(0, 0, 0);
+    trampolineMomentum.set(0, 0, 0);
+    playerGroup.scale.setScalar(1);
+    addChatMessage("System", "Back in the tiny kitchen!", "#63b3ed");
+}
+
 function buildGiantKitchen() {
     const c = document.createElement('canvas'); c.width = 512; c.height = 512;
-    const ctx = c.getContext('2d'); ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0,0,512,512);
-    ctx.fillStyle = '#2d3748'; ctx.fillRect(0,0,256,256); ctx.fillRect(256,256,256,256);
+    const ctx = c.getContext('2d'), squares = 8, size = 512 / squares;
+    for (let y = 0; y < squares; y++) {
+        for (let x = 0; x < squares; x++) {
+            ctx.fillStyle = (x + y) % 2 ? '#ffffff' : '#111111';
+            ctx.fillRect(x * size, y * size, size, size);
+        }
+    }
     const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(18, 18);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(180, 180), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }));
-    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+    const holeX = 68, holeZ = 58, holeHalf = 5;
+    addFloorTile(holeX + 90 - holeHalf, 180, (-90 + holeX - holeHalf) / 2, 0, tex);
+    addFloorTile(90 - holeX - holeHalf, 180, (holeX + holeHalf + 90) / 2, 0, tex);
+    addFloorTile(holeHalf * 2, holeZ + 90 - holeHalf, holeX, (-90 + holeZ - holeHalf) / 2, tex);
+    addFloorTile(holeHalf * 2, 90 - holeZ - holeHalf, holeX, (holeZ + holeHalf + 90) / 2, tex);
 
-    addBox(180, 90, 2, 0, 45, -90, 0xfff5e4); addBox(180, 90, 2, 0, 45, 90, 0xfff5e4);
-    addBox(2, 90, 180, -90, 45, 0, 0xfae8c8); addBox(2, 90, 180, 90, 45, 0, 0xfae8c8);
+    const holeRim = new THREE.Mesh(
+        new THREE.TorusGeometry(4.8, 0.35, 5, 12),
+        new THREE.MeshStandardMaterial({ color: 0x8b5a2b, flatShading: true })
+    );
+    holeRim.rotation.x = -Math.PI / 2;
+    holeRim.position.set(holeX, 0.12, holeZ);
+    scene.add(holeRim);
+    const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(4.55, 4.55, 12, 12, 1, true),
+        new THREE.MeshStandardMaterial({ color: 0x4a3728, side: THREE.DoubleSide, flatShading: true })
+    );
+    shaft.position.set(holeX, -6, holeZ);
+    scene.add(shaft);
+    addCyl(4.5, 4.5, 0.1, holeX, -12, holeZ, 0x171923, false, 12);
+
+    addBox(180, 90, 2, 0, 45, -90, 0xfefcf5); addBox(180, 90, 2, 0, 45, 90, 0xfefcf5);
+    addBox(2, 90, 180, -90, 45, 0, 0xfefcf5); addBox(2, 90, 180, 90, 45, 0, 0xfefcf5);
+
+    // Bright backsplash and tidy storage details.
+    addBox(178, 8, 0.35, 0, 26, -88.8, 0x90cdf4, false);
+    addBox(2, 8, 178, -88.8, 26, 0, 0x90cdf4, false);
+    for (let i = 0; i < 8; i++) {
+        addBox(12, 5, 0.8, -70 + i * 20, 34, -88.4, i % 2 ? 0xf6e05e : 0x68d391, false);
+    }
+    addBox(34, 1, 7, -58, 38, -82, 0xb7791f, false);
+    for (let i = 0; i < 4; i++) {
+        addCyl(1.2, 1.2, 3.2, -69 + i * 7.5, 40.1, -82, [0xed8936, 0x63b3ed, 0x68d391, 0xf687b3][i], false, 7);
+    }
 
     // Island & Props
     addBox(38, 18, 24, 0, 9, -15, 0x4a5568); addBox(40, 1.5, 26, 0, 18.75, -15, 0xf7fafc);
     addBox(6, 3, 5, -10, 21, -14, 0xf6e05e); addCyl(2.4, 2.2, 5.5, 11, 22.25, -18, 0xe53e3e);
     addBox(10, 0.6, 7, 0, 19.8, -11, 0xd69e2e); addBox(3, 1.5, 1.5, 1, 20.85, -11, 0xfefcbf);
     addBox(7, 3.8, 4.2, -11, 21.4, -21, 0xb7791f); addCyl(4.2, 2.5, 2.4, 11, 20.7, -9, 0xedf2f7);
+    // A little prep station clutter, kept decorative so it won't snag players.
+    addBox(7, 0.18, 5, -12, 19.72, -14, 0xb7791f, false);
+    addCyl(1.25, 1.25, 0.18, -12, 19.95, -14, 0xf687b3, false, 8);
+    addCyl(0.42, 0.42, 2.1, 5, 20.8, -19, 0x68d391, false, 7);
+    addCyl(0.38, 0.38, 1.8, 7, 20.7, -19, 0xed8936, false, 7);
+    addBox(1.1, 2.5, 0.25, -5, 20.8, -20, 0xcbd5e0, false);
+    addBox(0.3, 1.4, 0.3, -5, 22.75, -20, 0x718096, false);
 
     // Island Parkour
     addBox(5.5, 3.2, 5.5, -24, 1.6, -2, 0xcbd5e0); addBox(5.5, 6.4, 5.5, -25, 3.2, -8, 0xdd6b20);
@@ -671,14 +1129,46 @@ function buildGiantKitchen() {
     addBox(2, 16, 2, 28, 8, 31, 0x6b4226); addBox(2, 16, 2, 56, 8, 31, 0x6b4226);
     addBox(4.5, 9, 4.5, 36, 21.25, 18, 0xebf8ff); addCyl(3.2, 3.2, 6.5, 48, 20, 25, 0xed8936);
     addBox(10, 1, 10, 23, 9, 22, 0xa0522d); addBox(1, 12, 10, 18.5, 15, 22, 0xa0522d);
+    addBox(1.2, 9, 1.2, 19, 4.5, 18, 0x6b4226); addBox(1.2, 9, 1.2, 27, 4.5, 18, 0x6b4226);
+    addBox(1.2, 9, 1.2, 19, 4.5, 26, 0x6b4226); addBox(1.2, 9, 1.2, 27, 4.5, 26, 0x6b4226);
     addBox(4.5, 3.2, 4.5, 21, 1.6, 14, 0xdd6b20); addBox(4.5, 6.4, 4.5, 23, 3.2, 15.5, 0xecc94b);
     addBox(3.5, 3.6, 3.5, 26.5, 11.3, 22, 0xcbd5e0);
 
     // Fridge & Back Counter
     addBox(24, 52, 22, -60, 26, -65, 0xedf2f7);
-    addBox(110, 18, 20, 15, 9, -78, 0x2d3748); addBox(110, 1.5, 21, 15, 18.75, -78, 0xe2e8f0);
-    addBox(14, 8.5, 9, -28, 23.75, -78, 0x1a202c); addCyl(2.4, 1.8, 6.5, -15, 26.25, -76, 0x90cdf4);
+    addBox(0.5, 14, 0.7, -50, 26, -53.65, 0xa0aec0, false);
+    addBox(0.15, 51, 0.1, -60, 26, -53.8, 0xcbd5e0, false);
+    addBox(23, 0.5, 0.5, -60, 51.8, -53.7, 0xcbd5e0, false);
+    // Split the counter around a recessed sink well so players can drop in.
+    addBox(44, 18, 20, -18, 9, -78, 0x2d3748);
+    addBox(54, 18, 20, 43, 9, -78, 0x2d3748);
+    addBox(12, 18, 6, 10, 9, -85, 0x2d3748);
+    addBox(12, 18, 6, 10, 9, -71, 0x2d3748);
+    addBox(44, 1.5, 21, -18, 18.75, -78, 0xe2e8f0);
+    addBox(54, 1.5, 21, 43, 18.75, -78, 0xe2e8f0);
+    addBox(12, 1.5, 6, 10, 18.75, -85, 0xe2e8f0);
+    addBox(12, 1.5, 6, 10, 18.75, -71, 0xe2e8f0);
+    addBox(14, 8.5, 9, -28, 23.75, -78, 0x1a202c);
+    addBox(8, 5, 0.15, -28, 22.5, -73.38, 0x4a5568, false);
+    addBox(8, 0.35, 0.2, -28, 25.2, -73.3, 0xa0aec0, false);
+    addCyl(0.35, 0.35, 0.3, -32, 27.1, -73.25, 0xf6e05e, false, 8);
+    addCyl(0.35, 0.35, 0.3, -28, 27.1, -73.25, 0xf6e05e, false, 8);
+    addCyl(0.35, 0.35, 0.3, -24, 27.1, -73.25, 0xf6e05e, false, 8);
+    addCyl(2.4, 1.8, 6.5, -15, 22.75, -76, 0x90cdf4);
     addBox(16, 1.2, 12, 26, 19.2, -77, 0x718096); addBox(12, 1.2, 9, 46, 20.1, -77, 0x48bb78);
+    // Steel basin walls and a recessed, bouncy sink floor.
+    addBox(0.35, 4.5, 8, 4.18, 17.25, -78, 0xa0aec0, false);
+    addBox(0.35, 4.5, 8, 15.82, 17.25, -78, 0xa0aec0, false);
+    addBox(12, 4.5, 0.35, 10, 17.25, -81.82, 0xa0aec0, false);
+    addBox(12, 4.5, 0.35, 10, 17.25, -74.18, 0xa0aec0, false);
+    addBox(11.2, 0.25, 7.2, 10, 14.875, -78, 0x718096);
+    addCyl(0.45, 0.45, 2.8, 18, 20.9, -77, 0x63b3ed, false, 7);
+    addCyl(0.3, 0.3, 3.4, 22, 21.2, -77, 0xf687b3, false, 7);
+    for (let i = 0; i < 4; i++) {
+        const x = 33 + (i % 2) * 7, z = -80 + Math.floor(i / 2) * 5;
+        addCyl(2.1, 2.1, 0.28, x, 19.64, z, 0xf7fafc, false, 10);
+        addCyl(0.62, 0.62, 0.2, x, 19.88, z, i % 2 ? 0xf6e05e : 0x68d391, false, 7);
+    }
 
     // Counter Steps & Fridge Magnets
     for (let i = 0; i < 5; i++) addBox(6, 3.2 * (i + 1), 6, -38, 1.6 * (i + 1), -42 - i * 6, [0xcbd5e0, 0xdd6b20, 0x3182ce, 0x38a169, 0xd69e2e][i]);
@@ -688,6 +1178,76 @@ function buildGiantKitchen() {
     addCyl(4.5, 4.5, 2, 15, 1, 35, 0xed64a6);
     addBox(8, 4, 3, -25, 2, 30, 0x48bb78);
     addBox(8, 1, 9, -8, 0.5, 42, 0xf6e05e);
+
+    // Wall shelves are braced into the kitchen walls and reachable from the matching trampolines.
+    addBox(10, 1.2, 12, 83.5, 24.6, 10, 0x8b5a2b);
+    addBox(1, 4, 12, 88.4, 27, 10, 0x6b4226, false);
+    addBox(6, 0.8, 2, 86, 23.8, 6, 0x6b4226, false); addBox(6, 0.8, 2, 86, 23.8, 14, 0x6b4226, false);
+    addBox(10, 1.2, 12, -83.5, 24.6, 10, 0x8b5a2b);
+    addBox(1, 4, 12, -88.4, 27, 10, 0x6b4226, false);
+    addBox(6, 0.8, 2, -86, 23.8, 6, 0x6b4226, false); addBox(6, 0.8, 2, -86, 23.8, 14, 0x6b4226, false);
+    addBox(12, 1.2, 10, 0, 24.6, -83.5, 0x8b5a2b);
+    addBox(12, 4, 1, 0, 27, -88.4, 0x6b4226, false);
+    addBox(2, 0.8, 6, -4, 23.8, -86, 0x6b4226, false); addBox(2, 0.8, 6, 4, 23.8, -86, 0x6b4226, false);
+
+    addTrampoline(68, 10, 0x3182ce, 1, 0);
+    addTrampoline(-68, 10, 0x38a169, -1, 0);
+    addTrampoline(0, -68, 0x9f7aea, 0, -1);
+    addTrampoline(10, -78, 0x63b3ed, 0, 0, 15, 24);
+    buildMouseLounge();
+}
+
+function buildMouseLounge() {
+    const cx = 250, half = 56;
+    addBox(112, 0.6, 112, cx, -0.3, 0, 0x805a3b);
+    addBox(112, 44, 2, cx, 22, -56, 0xcbd5e0);
+    addBox(112, 44, 2, cx, 22, 56, 0xcbd5e0);
+    addBox(2, 44, 112, cx - 56, 22, 0, 0xe2c69a);
+    addBox(2, 44, 112, cx + 56, 22, 0xe2c69a);
+    addBox(112, 2, 112, cx, 44, 0xe2c69a, false);
+
+    // Warm central rug, coffee table, and a roomy low-poly sofa.
+    addBox(74, 0.25, 46, cx, 0.02, -2, 0x9f5d53, false);
+    addBox(44, 8, 15, cx, 8, -24, 0x3182ce);
+    addBox(44, 14, 5, cx, 17, -31, 0x2b6cb0);
+    addBox(5, 12, 15, cx - 24.5, 10, -24, 0x2c5282);
+    addBox(5, 12, 15, cx + 24.5, 10, -24, 0x2c5282);
+    addBox(5, 8, 5, cx - 12, 6, -8, 0x6b4226);
+    addBox(5, 8, 5, cx + 12, 6, -8, 0x6b4226);
+    addBox(32, 2, 20, cx, 11, -8, 0xa0522d);
+    addBox(12, 3, 10, cx, 12.5, -8, 0xf6e05e, false);
+
+    // Pair of lounge chairs turned toward the fireplace.
+    for (const x of [cx - 38, cx + 38]) {
+        addBox(18, 8, 18, x, 8, 15, 0x38a169);
+        addBox(18, 18, 5, x, 17, 23, 0x2f855a);
+        addBox(4, 12, 18, x - 11, 10, 15, 0x276749);
+        addBox(4, 12, 18, x + 11, 10, 15, 0x276749);
+        for (const dx of [-7, 7]) for (const dz of [-6, 6]) {
+            addBox(2, 5, 2, x + dx, 2.5, 15 + dz, 0x6b4226);
+        }
+    }
+
+    // Stone fireplace, hearth, and stylized flames.
+    addBox(36, 24, 5, cx, 12, -51, 0x718096);
+    addBox(24, 14, 1, cx, 11, -48, 0x1a202c);
+    addBox(29, 2, 9, cx, 1, -45, 0x4a5568);
+    addBox(18, 2, 1, cx, 4, -47, 0xf56565, false);
+    addCyl(4, 1, 12, cx - 5, 10, -47, 0xed8936, false, 5);
+    addCyl(4, 1, 12, cx + 4, 10, -47, 0xf6e05e, false, 5);
+
+    // Low-poly chandelier hanging above the seating area.
+    addCyl(0.7, 0.7, 13, cx, 36, 0, 0x6b4226, false, 6);
+    addCyl(10, 4, 2, cx, 29, 0, 0xd69e2e, false, 8);
+    for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        const x = cx + Math.cos(angle) * 8, z = Math.sin(angle) * 8;
+        addCyl(0.45, 0.45, 4, x, 26, z, 0xf6e05e, false, 5);
+    }
+
+    // A marked return pad sits just inside the lounge entrance.
+    addCyl(6, 6, 0.3, cx, 0.15, 45, 0x63b3ed, false, 8);
+    addCyl(3.2, 3.2, 0.35, cx, 0.35, 45, 0xf7fafc, false, 8);
 }
 
 function init3DWorld() {
@@ -728,7 +1288,7 @@ function enterGame(roomCode) {
     document.getElementById('hud').style.display = 'block';
     document.getElementById('display-room').innerText = roomCode;
 
-    const w = createWobblerMesh(myColor, null);
+    const w = createWobblerMesh(myColor, null, selectedHat, myName);
     playerGroup = w.group; leftArm = w.lArm; rightArm = w.rArm; leftLeg = w.lLeg; rightLeg = w.rLeg; playerMat = w.mat;
     scene.add(playerGroup);
     updateLeaderboard();
@@ -741,8 +1301,9 @@ function enterGame(roomCode) {
 }
 
 function resolveCollisions(pos, vel) {
-    const r = 0.45, h = 1.8; onGround = false;
-    if (pos.y <= 0) { pos.y = 0; vel.y = 0; onGround = true; }
+    const scale = isInLounge(pos) ? 6 : 1;
+    const r = 0.45 * scale, h = 1.8 * scale; onGround = false;
+    if (!isOverMouseHole(pos) && pos.y <= 0) { pos.y = 0; vel.y = 0; onGround = true; }
     for (let b of colliders) {
         if (pos.x + r > b.minX && pos.x - r < b.maxX && pos.z + r > b.minZ && pos.z - r < b.maxZ && pos.y + h > b.minY && pos.y < b.maxY) {
             const oT = b.maxY - pos.y, oB = (pos.y + h) - b.minY, oL = (pos.x + r) - b.minX, oR = b.maxX - (pos.x - r), oF = (pos.z + r) - b.minZ, oBk = b.maxZ - (pos.z - r);
@@ -753,6 +1314,41 @@ function resolveCollisions(pos, vel) {
             else if (min === oF) pos.z = b.minZ - r; else if (min === oBk) pos.z = b.maxZ + r;
         }
     }
+}
+
+function resolvePlayerCollisions(pos, vel) {
+    if (!activeMinigame || (activeMinigame === 'lava' && !lavaAlive) ||
+        (activeMinigame === 'hide' && hideSeek?.foundIds.includes(myId))) return;
+    const scale = isInLounge(pos) ? 6 : 1;
+    const minDistance = 0.95 * scale, minDistanceSq = minDistance * minDistance;
+    const playerHeight = 1.8 * scale;
+    Object.entries(remotePlayers).forEach(([id, remote]) => {
+        if (activeMinigame === 'hide' && hideSeek?.foundIds.includes(id)) return;
+        const otherPos = remote.mesh.position;
+        const otherScale = isInLounge(otherPos) ? 6 : 1, otherHeight = 1.8 * otherScale;
+        if (pos.y + playerHeight <= otherPos.y || pos.y >= otherPos.y + otherHeight) return;
+        let dx = pos.x - otherPos.x, dz = pos.z - otherPos.z;
+        let distanceSq = dx * dx + dz * dz;
+        if (distanceSq >= minDistanceSq) return;
+        let distance, nx, nz;
+        if (distanceSq < 0.0001) {
+            nx = id < myId ? -1 : 1;
+            nz = 0;
+            distance = 0;
+        } else {
+            distance = Math.sqrt(distanceSq);
+            nx = dx / distance;
+            nz = dz / distance;
+        }
+        const overlap = minDistance - distance;
+        pos.x += nx * overlap;
+        pos.z += nz * overlap;
+        const inwardSpeed = vel.x * nx + vel.z * nz;
+        if (inwardSpeed < 0) {
+            vel.x -= inwardSpeed * nx;
+            vel.z -= inwardSpeed * nz;
+        }
+    });
 }
 
 function lerpAngle(a, b, t) {
@@ -790,6 +1386,7 @@ function animate() {
         lavaMesh.position.y = lavaHeight;
         if (lavaAlive && playerPos.y < lavaHeight - 0.1) {
             lavaAlive = false; addChatMessage("System", "You touched the lava! Spectating...", "#fc8181");
+            setWobblerGhost(playerGroup, true);
         }
     }
 
@@ -798,9 +1395,32 @@ function animate() {
     const isMoving = moveDir.lengthSq() > 0;
     if (isMoving) { moveDir.normalize(); charYaw = lerpAngle(charYaw, Math.atan2(-moveDir.x, -moveDir.z), Math.min(1, dt * 16)); }
 
-    playerVel.x = moveDir.x * 11; playerVel.z = moveDir.z * 11;
-    if (keys['Space'] && onGround) { playerVel.y = 16; onGround = false; }
-    playerVel.y -= 35 * dt; playerPos.addScaledVector(playerVel, dt); resolveCollisions(playerPos, playerVel);
+    playerVel.x = moveDir.x * 11 + trampolineMomentum.x;
+    playerVel.z = moveDir.z * 11 + trampolineMomentum.z;
+    const playerScale = isInLounge(playerPos) ? 6 : 1;
+    playerVel.x *= playerScale;
+    playerVel.z *= playerScale;
+    if (keys['Space'] && onGround) { playerVel.y = 16 * playerScale; onGround = false; }
+    playerVel.y -= 35 * playerScale * dt;
+    playerPos.addScaledVector(playerVel, dt);
+    if (isOverMouseHole(playerPos) && playerPos.y < -10) enterMouseLounge();
+    else if (isInLounge(playerPos) && onGround && Math.abs(playerPos.x - 250) < 4 && playerPos.z > 42 && playerPos.z < 49) leaveMouseLounge();
+    resolvePlayerCollisions(playerPos, playerVel);
+    resolveCollisions(playerPos, playerVel);
+    if (onGround) {
+        const trampoline = trampolines.find(t => {
+            const dx = playerPos.x - t.x, dz = playerPos.z - t.z;
+            return dx * dx + dz * dz < t.radius * t.radius && Math.abs(playerPos.y - t.top) < 0.06;
+        });
+        if (trampoline) {
+            playerVel.y = trampoline.bounceVelocity;
+            trampolineMomentum.set(trampoline.launchX * 11 * playerScale, 0, trampoline.launchZ * 11 * playerScale);
+            onGround = false;
+        } else {
+            trampolineMomentum.set(0, 0, 0);
+        }
+    }
+    trampolineMomentum.multiplyScalar(Math.exp(-0.55 * dt));
 
     playerGroup.position.copy(playerPos); playerGroup.rotation.y = charYaw;
     if (isMoving) {
@@ -812,11 +1432,13 @@ function animate() {
         leftArm.rotation.x = rightArm.rotation.x = leftLeg.rotation.x = rightLeg.rotation.x = 0;
     }
 
-    camera.position.set(playerPos.x + Math.sin(yaw) * Math.cos(pitch) * 5.5, Math.max(0.4, playerPos.y + 2.6 + Math.sin(pitch) * 5.5), playerPos.z + Math.cos(yaw) * Math.cos(pitch) * 5.5);
-    camera.lookAt(playerPos.x, playerPos.y + 1.4, playerPos.z);
+    const cameraScale = isInLounge(playerPos) ? 6 : 1;
+    camera.position.set(playerPos.x + Math.sin(yaw) * Math.cos(pitch) * 5.5 * cameraScale, Math.max(0.4, playerPos.y + 2.6 * cameraScale + Math.sin(pitch) * 5.5 * cameraScale), playerPos.z + Math.cos(yaw) * Math.cos(pitch) * 5.5 * cameraScale);
+    camera.lookAt(playerPos.x, playerPos.y + 1.4 * cameraScale, playerPos.z);
 
     Object.values(remotePlayers).forEach(rp => {
         rp.mesh.position.lerp(rp.targetPos, 0.25); rp.mesh.rotation.y = lerpAngle(rp.mesh.rotation.y, rp.targetRot, 0.25);
+        rp.mesh.scale.setScalar(isInLounge(rp.mesh.position) ? 6 : 1);
         if (rp.isRainbow && rp.mat) rp.mat.color.setHSL((now * 0.00035) % 1, 0.9, 0.55);
         if (rp.isMoving) {
             rp.phase += dt * 16; rp.mesh.rotation.z = Math.sin(rp.phase) * 0.18;
