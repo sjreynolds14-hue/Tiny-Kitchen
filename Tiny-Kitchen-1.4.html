@@ -258,6 +258,7 @@ const HATS = {
     berry: { name: "Berry Beret", price: 0, color: 0xe53e3e, secret: true },
     sprout: { name: "Mint Sprout", price: 0, color: 0x38a169, secret: true },
     star: { name: "Starlight Crown", price: 0, color: 0xf6e05e, secret: true },
+    devilHorns: { name: "Devil Horns", price: 0, color: 0xc53030, secret: true, unlockHint: "Defeat the Wobble King!" },
     antenna: { name: "Bot Antenna", price: 0, color: 0xf6e05e, botOnly: true }
 };
 let wallet = Math.max(0, Number(localStorage.getItem('wobble-kitchen-points')) || 0);
@@ -572,7 +573,8 @@ function setupConnection(conn) {
                 if (activeMinigame === 'combat') applyCombatState(combatState);
             }
             if (activeMinigame === 'raid' && isHost && raidState) {
-                raidState.aliveIds.push(conn.peer);
+                if (!raidState.aliveIds.includes(conn.peer)) raidState.aliveIds.push(conn.peer);
+                if (!raidState.participantIds.includes(conn.peer)) raidState.participantIds.push(conn.peer);
                 raidState.health[conn.peer] = RAID_PLAYER_MAX_HEALTH;
                 broadcastRaidState();
             }
@@ -627,7 +629,7 @@ function setupConnection(conn) {
         } else if (data.type === 'mg_start') {
             applyMinigameStart(data.mode, data.endTime, data.crumbs, data.hideSeek, data.tagItId, data.combat, data.raid);
         } else if (data.type === 'mg_stop') {
-            applyMinigameStop(data.winnerText, data.nextTime, data.tagWinnerIds, data.combatWinnerId, data.raidWinnerIds);
+            applyMinigameStop(data.winnerText, data.nextTime, data.tagWinnerIds, data.combatWinnerId, data.raidWinnerIds, data.raidUnlockIds);
         } else if (data.type === 'hide_tag') {
             applyHideSeekTag(data.targetId, data.seekerId);
         } else if (data.type === 'tag_it') {
@@ -698,7 +700,7 @@ function renderHatShop() {
     const container = document.getElementById('hat-shop-items');
     const availableHats = Object.entries(HATS).filter(([id, hat]) => !hat.botOnly && (!hat.secret || ownedHats.has(id)));
     container.innerHTML = availableHats.map(([id, hat]) => {
-        const description = id === 'none' ? 'Equip with no hat.' : hat.secret ? 'Found in the kitchen!' : `${hat.price} minigame points`;
+        const description = id === 'none' ? 'Equip with no hat.' : hat.unlockHint || (hat.secret ? 'Found in the kitchen!' : `${hat.price} minigame points`);
         return `<div class="hat-card"><div class="hat-preview" data-hat-preview="${id}"></div><h3>${hat.name}</h3><p>${description}</p><button data-hat-id="${id}"></button></div>`;
     }).join('');
     container.querySelectorAll('button[data-hat-id]').forEach(button => {
@@ -811,6 +813,13 @@ function drawHatPreview(preview, angle) {
         polygon([[70, 18], [77, 38], [98, 39], [82, 52], [88, 72], [70, 60], [52, 72], [58, 52], [42, 39], [63, 38]]);
         ctx.fillStyle = '#fffaf0';
         ctx.beginPath(); ctx.arc(70, 45, 4, 0, Math.PI * 2); ctx.fill();
+    } else if (preview.id === 'devilHorns') {
+        ctx.fillStyle = '#c53030';
+        polygon([[52, 50], [42, 21], [60, 39], [68, 49]]);
+        polygon([[88, 50], [98, 21], [80, 39], [72, 49]]);
+        ctx.fillStyle = '#fc8181';
+        polygon([[48, 30], [44, 24], [55, 37]]);
+        polygon([[92, 30], [96, 24], [85, 37]]);
     }
     ctx.restore();
 }
@@ -830,6 +839,14 @@ function openHatShop() {
 }
 
 function closeHatShop() { document.getElementById('hat-shop').style.display = 'none'; }
+
+function unlockDevilHorns() {
+    if (ownedHats.has('devilHorns')) return;
+    ownedHats.add('devilHorns');
+    localStorage.setItem('wobble-kitchen-owned-hats', JSON.stringify([...ownedHats]));
+    if (document.getElementById('hat-shop').style.display === 'flex') renderHatShop();
+    addChatMessage("System", "Devil Horns unlocked! Equip them in the Hat Shop.", "#fc8181");
+}
 
 function purchaseOrEquipHat(id) {
     const hat = HATS[id];
@@ -1139,45 +1156,27 @@ function createRaidRound() {
     return {
         bossHealth: RAID_BOSS_MAX_HEALTH,
         aliveIds: playerIds,
+        participantIds: [...playerIds],
         health: Object.fromEntries(playerIds.map(id => [id, RAID_PLAYER_MAX_HEALTH])),
         bossPosition: { x: 0, y: 0, z: 0 },
         attack: null,
         attackSequence: 0,
+        lastAttackType: null,
         nextAttackAt: Date.now() + 2500
     };
 }
 
 function createRaidBossMesh() {
-    const group = new THREE.Group();
-    const dark = new THREE.MeshStandardMaterial({ color: 0x09090d, roughness: 0.72, flatShading: true });
-    const red = new THREE.MeshStandardMaterial({ color: 0xc53030, emissive: 0x8b0000, emissiveIntensity: 1.1, flatShading: true });
-    const add = (geometry, material, x, y, z) => {
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.position.set(x, y, z);
-        mesh.castShadow = true;
-        group.add(mesh);
-        return mesh;
-    };
-    const body = add(new THREE.DodecahedronGeometry(1, 1), dark, 0, 1.3, 0);
-    body.scale.set(1.25, 1.45, 0.95);
-    const head = add(new THREE.DodecahedronGeometry(0.9, 0), dark, 0, 3.05, -0.05);
-    head.scale.set(1.1, 0.95, 0.9);
-    const armGeo = new THREE.DodecahedronGeometry(0.48, 0);
-    const leftArm = add(armGeo, dark, -1.6, 1.55, -0.05);
-    const rightArm = add(armGeo, dark, 1.6, 1.55, -0.05);
-    leftArm.scale.set(0.8, 1.8, 0.8);
-    rightArm.scale.copy(leftArm.scale);
-    add(new THREE.CylinderGeometry(0.28, 0.36, 1.15, 6), dark, -0.55, 0.34, 0);
-    add(new THREE.CylinderGeometry(0.28, 0.36, 1.15, 6), dark, 0.55, 0.34, 0);
-    const leftHorn = add(new THREE.ConeGeometry(0.3, 1.2, 5), red, -0.72, 4.12, -0.06);
-    const rightHorn = add(new THREE.ConeGeometry(0.3, 1.2, 5), red, 0.72, 4.12, -0.06);
-    leftHorn.rotation.z = -0.42;
-    rightHorn.rotation.z = 0.42;
-    add(new THREE.SphereGeometry(0.17, 8, 6), red, -0.38, 3.12, -0.82);
-    add(new THREE.SphereGeometry(0.17, 8, 6), red, 0.38, 3.12, -0.82);
-    group.scale.setScalar(1.55);
-    group.userData.leftArm = leftArm;
-    group.userData.rightArm = rightArm;
+    const wibbley = createWibbleyMesh('#08080b', null, 'devilHorns', 'The Wobble King');
+    const group = wibbley.group;
+    const glowingEyes = new THREE.MeshBasicMaterial({ color: 0xff2020 });
+    wibbley.lEye.material = glowingEyes;
+    wibbley.rEye.material = glowingEyes;
+    group.scale.setScalar(2.45);
+    group.userData.leftArm = wibbley.lArm;
+    group.userData.rightArm = wibbley.rArm;
+    group.userData.leftLeg = wibbley.lLeg;
+    group.userData.rightLeg = wibbley.rLeg;
     group.position.set(0, 0, 0);
     scene.add(group);
     return group;
@@ -1315,23 +1314,94 @@ function resolveRaidAttack(attack) {
     broadcastRaidState();
 }
 
-function startRaidAttack(now) {
+function getRaidTargets(leadSeconds) {
+    return raidState.aliveIds.map(id => {
+        const position = playerPositionForId(id);
+        if (!position) return null;
+        let velocityX = 0, velocityZ = 0;
+        if (id === myId) {
+            velocityX = playerVel.x;
+            velocityZ = playerVel.z;
+        } else {
+            const player = remotePlayers[id];
+            if (player) {
+                velocityX = (player.targetPos.x - player.mesh.position.x) / 0.05;
+                velocityZ = (player.targetPos.z - player.mesh.position.z) / 0.05;
+            }
+        }
+        const speed = Math.hypot(velocityX, velocityZ);
+        if (speed > 11) {
+            velocityX *= 11 / speed;
+            velocityZ *= 11 / speed;
+        }
+        const leadDistance = Math.min(4.5, Math.hypot(velocityX, velocityZ) * leadSeconds);
+        const scale = speed > 0 ? leadDistance / speed : 0;
+        return {
+            id,
+            x: position.x + velocityX * scale,
+            z: position.z + velocityZ * scale,
+            distance: Math.hypot(position.x - raidState.bossPosition.x, position.z - raidState.bossPosition.z),
+            health: raidState.health[id] || RAID_PLAYER_MAX_HEALTH
+        };
+    }).filter(Boolean);
+}
+
+function chooseRaidAttack(targets) {
     const types = ['slam', 'sweep', 'charge'];
-    const type = types[raidState.attackSequence % types.length];
+    const boss = raidState.bossPosition;
+    const byPriority = (a, b) =>
+        (a.distance - (RAID_PLAYER_MAX_HEALTH - a.health) * 2.5) -
+        (b.distance - (RAID_PLAYER_MAX_HEALTH - b.health) * 2.5);
+    const nearestTarget = [...targets].sort(byPriority)[0];
+    const farthestTarget = [...targets].sort((a, b) => b.distance - a.distance)[0];
+    const slamTarget = [...targets].sort((a, b) => {
+        const aGroup = targets.filter(p => Math.hypot(p.x - a.x, p.z - a.z) <= 7.2).length;
+        const bGroup = targets.filter(p => Math.hypot(p.x - b.x, p.z - b.z) <= 7.2).length;
+        return bGroup - aGroup || a.health - b.health;
+    })[0] || nearestTarget;
+    const sweepTargets = targets.filter(target => {
+        const distance = Math.hypot(target.x - boss.x, target.z - boss.z);
+        return distance >= 5.2 && distance <= 10;
+    });
+    const sweepThreshold = targets.length === 1 ? 1 : Math.max(2, Math.ceil(targets.length / 2));
+    let type = types[raidState.attackSequence % types.length];
+    let target = nearestTarget;
+    if (sweepTargets.length >= sweepThreshold && raidState.lastAttackType !== 'sweep') {
+        type = 'sweep';
+    } else if (farthestTarget?.distance > 11 && raidState.lastAttackType !== 'charge') {
+        type = 'charge';
+        target = farthestTarget;
+    } else if (slamTarget && raidState.lastAttackType !== 'slam') {
+        type = 'slam';
+        target = slamTarget;
+    } else {
+        if (type === raidState.lastAttackType) type = types[(raidState.attackSequence + 1) % types.length];
+        if (type === 'charge') target = farthestTarget;
+        else if (type === 'slam') target = slamTarget;
+    }
+    return { type, target: target || nearestTarget };
+}
+
+function startRaidAttack(now) {
+    const targets = getRaidTargets(0.65);
+    if (!targets.length) {
+        raidState.nextAttackAt = now + 500;
+        return;
+    }
+    const { type, target } = chooseRaidAttack(targets);
     raidState.attackSequence++;
-    const targetId = raidState.aliveIds[Math.floor(Math.random() * raidState.aliveIds.length)];
-    const target = playerPositionForId(targetId) || playerPos;
+    raidState.lastAttackType = type;
     const boss = raidState.bossPosition;
     const toX = target.x, toZ = target.z;
     raidState.attack = {
         type,
-        targetId,
+        targetId: target.id,
         x: type === 'sweep' ? boss.x : toX,
         z: type === 'sweep' ? boss.z : toZ,
         fromX: boss.x,
         fromZ: boss.z,
         startedAt: now,
-        impactAt: now + (type === 'charge' ? 1900 : 1500)
+        impactAt: now + (type === 'charge' ? 2100 : type === 'sweep' ? 1700 : 1350)
     };
     broadcastRaidState();
 }
@@ -1350,10 +1420,22 @@ function updateRaidBoss(dt, now) {
     } else {
         raidBossMesh.position.set(raidState.bossPosition.x, Math.sin(now * 0.003) * 0.16, raidState.bossPosition.z);
     }
-    raidBossMesh.rotation.y = Math.sin(now * 0.0007) * 0.18;
-    raidBossMesh.rotation.z = Math.sin(now * 0.004) * 0.035;
-    raidBossMesh.userData.leftArm.rotation.z = -0.18 + Math.sin(now * 0.004) * 0.12;
-    raidBossMesh.userData.rightArm.rotation.z = 0.18 - Math.sin(now * 0.004) * 0.12;
+    const targetPosition = attack ? playerPositionForId(attack.targetId) : null;
+    const facing = targetPosition
+        ? Math.atan2(-(targetPosition.x - raidBossMesh.position.x), -(targetPosition.z - raidBossMesh.position.z))
+        : 0;
+    const attackProgress = attack
+        ? Math.max(0, Math.min(1, (Date.now() - attack.startedAt) / (attack.impactAt - attack.startedAt)))
+        : 0;
+    const windup = Math.sin(attackProgress * Math.PI);
+    raidBossMesh.rotation.y = facing + Math.sin(now * 0.0007) * 0.08;
+    raidBossMesh.rotation.z = (attack?.type === 'charge' ? -0.16 : 0) + Math.sin(now * 0.004) * 0.035;
+    raidBossMesh.userData.leftArm.rotation.x = attack?.type === 'slam' ? -windup * 1.4 : 0;
+    raidBossMesh.userData.rightArm.rotation.x = attack?.type === 'slam' ? -windup * 1.4 : 0;
+    raidBossMesh.userData.leftArm.rotation.z = -0.32 - (attack?.type === 'sweep' ? windup * 0.9 : 0);
+    raidBossMesh.userData.rightArm.rotation.z = 0.32 + (attack?.type === 'sweep' ? windup * 0.9 : 0);
+    raidBossMesh.userData.leftLeg.rotation.x = attack?.type === 'charge' ? Math.sin(now * 0.02) * 0.45 : 0;
+    raidBossMesh.userData.rightLeg.rotation.x = attack?.type === 'charge' ? -Math.sin(now * 0.02) * 0.45 : 0;
     if (raidTelegraphMesh) {
         const pulse = 0.2 + (Math.sin(now * 0.012) + 1) * 0.08;
         raidTelegraphMesh.material.opacity = pulse;
@@ -1372,10 +1454,11 @@ function updateRaidBoss(dt, now) {
 function finishRaidRound(won) {
     if (!isHost || activeMinigame !== 'raid') return;
     const winners = won ? [...raidState.aliveIds] : [];
-    const winnerText = won ? `The Wobble King is defeated! Survivors earn 100 points!` : "The Wobble King defeated the party. Regroup and try again!";
+    const unlockIds = won ? [...raidState.participantIds] : [];
+    const winnerText = won ? `The Wobble King is defeated! Participants unlock Devil Horns; survivors earn 100 points!` : "The Wobble King defeated the party. Regroup and try again!";
     scheduleNextAutoMinigame();
-    applyMinigameStop(winnerText, nextAutoMgTime, [], null, winners);
-    broadcast({ type: 'mg_stop', winnerText, nextTime: nextAutoMgTime, raidWinnerIds: winners });
+    applyMinigameStop(winnerText, nextAutoMgTime, [], null, winners, unlockIds);
+    broadcast({ type: 'mg_stop', winnerText, nextTime: nextAutoMgTime, raidWinnerIds: winners, raidUnlockIds: unlockIds });
 }
 
 function applyHideSeekTag(targetId, seekerId) {
@@ -1450,6 +1533,8 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initi
         bossPosition: { ...(raidData?.bossPosition || { x: 0, y: 0, z: 0 }) },
         attack: raidData?.attack ? { ...raidData.attack } : null,
         attackSequence: raidData?.attackSequence || 0,
+        lastAttackType: raidData?.lastAttackType || null,
+        participantIds: [...(raidData?.participantIds || raidData?.aliveIds || [myId, ...Object.keys(remotePlayers)])],
         nextAttackAt: raidData?.nextAttackAt || Date.now() + 2500
     } : null;
     if (mode === 'raid' && myId && !raidState.aliveIds.includes(myId)) {
@@ -1517,12 +1602,12 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initi
         addChatMessage("Kitchen Bonk", "Three hearts each! Bonk with F. Be the last one standing for 50 points!", "#fc8181");
     } else if (mode === 'raid') {
         titleEl.innerText = "Raid Boss: The Wobble King";
-        descEl.innerText = "F to bonk the boss. Dodge the slam, sweep, and charge!";
-        addChatMessage("Raid Boss", "The Wobble King is here! Bonk it with F and dodge its three attacks!", "#fc8181");
+        descEl.innerText = "F to bonk the boss. Dodge its attacks and win Devil Horns!";
+        addChatMessage("Raid Boss", "The Wobble King is here! Bonk it with F, dodge its attacks, and defeat it to unlock Devil Horns!", "#fc8181");
     }
 }
 
-function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinnerId = null, raidWinnerIds = []) {
+function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinnerId = null, raidWinnerIds = [], raidUnlockIds = []) {
     clearMinigameObjects();
     activeMinigame = null;
     setMusicMode('lobby');
@@ -1546,6 +1631,7 @@ function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinner
         updateLeaderboard();
     }
     if (raidWinnerIds.includes(myId)) addScore(100);
+    if (raidUnlockIds.includes(myId)) unlockDevilHorns();
     raidWinnerIds.forEach(id => {
         if (id !== myId && remotePlayers[id]) {
             remotePlayers[id].score = (remotePlayers[id].score || 0) + 100;
@@ -1667,6 +1753,15 @@ function createLowPolyHat(id) {
             const angle = i * Math.PI / 2;
             add(new THREE.ConeGeometry(0.08, 0.22, 4), Math.cos(angle) * 0.3, 2.27, Math.sin(angle) * 0.3, 0xffca28);
         }
+    } else if (id === 'devilHorns') {
+        const leftHorn = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.62, 5), material);
+        leftHorn.position.set(-0.25, 2.24, 0);
+        leftHorn.rotation.z = 0.48;
+        const rightHorn = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.62, 5), material);
+        rightHorn.position.set(0.25, 2.24, 0);
+        rightHorn.rotation.z = -0.48;
+        leftHorn.castShadow = rightHorn.castShadow = true;
+        group.add(leftHorn, rightHorn);
     } else if (id === 'antenna') {
         add(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 8), 0, 1.98, 0);
         add(new THREE.CylinderGeometry(0.035, 0.055, 0.62, 5), 0, 2.3, 0, 0xcbd5e0);
@@ -1756,7 +1851,7 @@ function createWibbleyMesh(colorHex, nameText, hatId = selectedHat, playerName =
         const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas) }));
         sprite.position.y = 2.25; sprite.scale.set(2.1, 0.45, 1); group.add(sprite);
     }
-    return { group, lArm, rArm, lLeg, rLeg, mat };
+    return { group, lArm, rArm, lLeg, rLeg, mat, lEye, rEye };
 }
 
 // --- FIXED 3D CHARACTER PREVIEW ---
