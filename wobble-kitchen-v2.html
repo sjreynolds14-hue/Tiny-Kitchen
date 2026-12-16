@@ -243,10 +243,10 @@ let selectedHat = ownedHats.has(localStorage.getItem('wobble-kitchen-equipped-ha
 // --- MINIGAMES & 2-MINUTE AUTO-ROTATION ---
 const MIN_MINIGAME_DELAY_SEC = 120;
 const MAX_MINIGAME_DELAY_SEC = 120;
-const MINIGAME_MODES = ['crumbs', 'koth', 'lava', 'hide'];
+const MINIGAME_MODES = ['crumbs', 'koth', 'lava', 'hide', 'tag'];
 let activeMinigame = null, mgEndTime = 0, nextAutoMgTime = 0, mgInterval = null;
 let crumbs = [], kothRingMesh = null, lavaMesh = null, lavaHeight = -2, lavaAlive = true;
-let hideSeek = null;
+let hideSeek = null, tagItId = null, tagNextTransferAt = 0;
 
 function isRainbowSecret(name) { return (name || "").trim().toLowerCase() === "bamalamadingdong"; }
 function isRoboWibbley(name) { return (name || "").trim().toLowerCase() === "robo-wibbley"; }
@@ -339,7 +339,7 @@ function setupConnection(conn) {
         conn.send({ type: 'intro', name: myName, color: myColor, score: myScore, hat: selectedHat, peers: Object.keys(connections) });
         if (isHost) {
             if (activeMinigame) {
-                conn.send({ type: 'mg_start', mode: activeMinigame, endTime: mgEndTime, crumbs: crumbs.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z, active: c.active })), hideSeek });
+                conn.send({ type: 'mg_start', mode: activeMinigame, endTime: mgEndTime, crumbs: crumbs.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z, active: c.active })), hideSeek, tagItId });
             } else {
                 conn.send({ type: 'mg_schedule', nextTime: nextAutoMgTime });
             }
@@ -374,11 +374,13 @@ function setupConnection(conn) {
             remotePlayers[conn.peer].hat = data.hat;
             setWibbleyHat(remotePlayers[conn.peer].mesh, data.hat);
         } else if (data.type === 'mg_start') {
-            applyMinigameStart(data.mode, data.endTime, data.crumbs, data.hideSeek);
+            applyMinigameStart(data.mode, data.endTime, data.crumbs, data.hideSeek, data.tagItId);
         } else if (data.type === 'mg_stop') {
-            applyMinigameStop(data.winnerText, data.nextTime);
+            applyMinigameStop(data.winnerText, data.nextTime, data.tagWinnerIds);
         } else if (data.type === 'hide_tag') {
             applyHideSeekTag(data.targetId, data.seekerId);
+        } else if (data.type === 'tag_it') {
+            applyTagTransfer(data.itId);
         } else if (data.type === 'mg_schedule') {
             nextAutoMgTime = data.nextTime;
         } else if (data.type === 'crumb_taken') {
@@ -391,10 +393,22 @@ function setupConnection(conn) {
 
     conn.on('close', () => {
         if (remotePlayers[conn.peer]) {
+            const wasIt = tagItId === conn.peer;
             addChatMessage("System", `${remotePlayers[conn.peer].name} left.`, "#fc8181");
             scene.remove(remotePlayers[conn.peer].mesh);
             delete remotePlayers[conn.peer];
             updateLeaderboard();
+            if (isHost && activeMinigame === 'tag') {
+                const players = [myId, ...Object.keys(remotePlayers)];
+                if (players.length < 2) {
+                    hostStopMinigame(false);
+                } else if (wasIt) {
+                    tagItId = players[Math.floor(Math.random() * players.length)];
+                    tagNextTransferAt = Date.now() + 1500;
+                    updateTagStatus(true);
+                    broadcast({ type: 'tag_it', itId: tagItId });
+                }
+            }
         }
         delete connections[conn.peer];
     });
@@ -615,8 +629,9 @@ function hostStartMinigame(mode) {
     const endTime = Date.now() + (mode === 'lava' ? 50 : 60) * 1000;
     const crumbData = mode === 'crumbs' ? CRUMB_LOCATIONS.map((p, id) => ({ id, ...p, active: true })) : [];
     const hideSeekData = mode === 'hide' ? createHideSeekRound() : null;
-    applyMinigameStart(mode, endTime, crumbData, hideSeekData);
-    broadcast({ type: 'mg_start', mode, endTime, crumbs: crumbData, hideSeek: hideSeekData });
+    const tagPlayerId = mode === 'tag' ? createTagRound() : null;
+    applyMinigameStart(mode, endTime, crumbData, hideSeekData, tagPlayerId);
+    broadcast({ type: 'mg_start', mode, endTime, crumbs: crumbData, hideSeek: hideSeekData, tagItId: tagPlayerId });
 }
 
 function createHideSeekRound() {
@@ -624,8 +639,52 @@ function createHideSeekRound() {
     return { seekerId: players[Math.floor(Math.random() * players.length)], foundIds: [] };
 }
 
+function createTagRound() {
+    const players = [myId, ...Object.keys(remotePlayers)];
+    return players[Math.floor(Math.random() * players.length)];
+}
+
 function playerPositionForId(id) {
     return id === myId ? playerPos : remotePlayers[id]?.mesh.position || null;
+}
+
+function playerNameForId(id) {
+    return id === myId ? myName : remotePlayers[id]?.name || "another player";
+}
+
+function updateTagStatus(announce = false) {
+    if (!tagItId) return;
+    const itName = playerNameForId(tagItId);
+    document.getElementById('mg-desc').innerText = tagItId === myId
+        ? "You're IT! Catch another player."
+        : `${itName} is IT! Don't get tagged.`;
+    if (announce) addChatMessage("Tag", `${itName} is IT!`, "#f6e05e");
+}
+
+function applyTagTransfer(itId) {
+    if (activeMinigame !== 'tag' || !itId) return;
+    tagItId = itId;
+    tagNextTransferAt = Date.now() + 1500;
+    updateTagStatus(true);
+}
+
+function updateTagTags() {
+    if (!isHost || activeMinigame !== 'tag' || !tagItId || Date.now() < tagNextTransferAt) return;
+    const itPosition = playerPositionForId(tagItId);
+    if (!itPosition) return;
+    for (const targetId of [myId, ...Object.keys(remotePlayers)]) {
+        if (targetId === tagItId) continue;
+        const targetPosition = playerPositionForId(targetId);
+        if (!targetPosition) continue;
+        const dx = itPosition.x - targetPosition.x;
+        const dy = itPosition.y - targetPosition.y;
+        const dz = itPosition.z - targetPosition.z;
+        if (dx * dx + dy * dy + dz * dz <= 4.84) {
+            applyTagTransfer(targetId);
+            broadcast({ type: 'tag_it', itId: targetId });
+            break;
+        }
+    }
 }
 
 function applyHideSeekTag(targetId, seekerId) {
@@ -662,18 +721,29 @@ function updateHideSeekTags() {
 function hostStopMinigame(silent = false) {
     if (!isHost || !activeMinigame) return;
     const entries = [{ name: myName, score: myScore }, ...Object.values(remotePlayers).map(r => ({ name: r.name, score: r.score || 0 }))].sort((a, b) => b.score - a.score);
-    const winnerText = entries.length ? `Winner: ${entries[0].name} (${entries[0].score} pts)!` : "Minigame ended!";
+    const tagWinnerIds = activeMinigame === 'tag' && !silent && tagItId
+        ? [myId, ...Object.keys(remotePlayers)].filter(id => id !== tagItId)
+        : [];
+    let winnerText = entries.length ? `Winner: ${entries[0].name} (${entries[0].score} pts)!` : "Minigame ended!";
+    if (activeMinigame === 'tag') {
+        const winners = tagWinnerIds.map(playerNameForId);
+        winnerText = winners.length
+            ? `${playerNameForId(tagItId)} was left holding it! ${winners.join(' and ')} win!`
+            : `${playerNameForId(tagItId)} was left holding it. No one wins!`;
+    }
     scheduleNextAutoMinigame();
-    applyMinigameStop(silent ? null : winnerText, nextAutoMgTime);
-    broadcast({ type: 'mg_stop', winnerText: silent ? null : winnerText, nextTime: nextAutoMgTime });
+    applyMinigameStop(silent ? null : winnerText, nextAutoMgTime, tagWinnerIds);
+    broadcast({ type: 'mg_stop', winnerText: silent ? null : winnerText, nextTime: nextAutoMgTime, tagWinnerIds });
 }
 
-function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null) {
+function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initialTagItId = null) {
     clearMinigameObjects();
     if (playerGroup) setWibbleyGhost(playerGroup, false);
     Object.values(remotePlayers).forEach(rp => setWibbleyGhost(rp.mesh, false));
     activeMinigame = mode; mgEndTime = endTime; myScore = 0;
     hideSeek = hideSeekData ? { seekerId: hideSeekData.seekerId, foundIds: [...hideSeekData.foundIds] } : null;
+    tagItId = mode === 'tag' ? initialTagItId : null;
+    tagNextTransferAt = Date.now() + 1500;
     Object.values(remotePlayers).forEach(rp => rp.score = 0);
     updateLeaderboard();
 
@@ -709,16 +779,22 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null) {
         const seekerName = hideSeek?.seekerId === myId ? "you" : remotePlayers[hideSeek?.seekerId]?.name || "another player";
         descEl.innerText = hideSeek?.seekerId === myId ? "You are the seeker! Find and tag the hiders." : `Hide from ${seekerName} and survive! (+1 point/sec)`;
         addChatMessage("Hide and Seek", hideSeek?.seekerId === myId ? "You are the seeker!" : `${seekerName} is seeking. Hide!`, "#ffca28");
+    } else if (mode === 'tag') {
+        titleEl.innerText = "Tag";
+        updateTagStatus();
+        addChatMessage("Tag", `${playerNameForId(tagItId)} starts as IT!`, "#f6e05e");
     }
 }
 
-function applyMinigameStop(winnerText, nextTime) {
+function applyMinigameStop(winnerText, nextTime, tagWinnerIds = []) {
     clearMinigameObjects();
     activeMinigame = null;
     if (playerGroup) setWibbleyGhost(playerGroup, false);
     Object.values(remotePlayers).forEach(rp => setWibbleyGhost(rp.mesh, false));
     hideSeek = null;
+    tagItId = null;
     if (nextTime) nextAutoMgTime = nextTime;
+    if (tagWinnerIds.includes(myId)) addScore(10);
     document.getElementById('mg-title').innerText = "Free Roam Kitchen";
     document.getElementById('mg-desc').innerText = winnerText || "Next minigame starts automatically!";
     if (winnerText) addChatMessage("Minigame", winnerText, "#68d391");
@@ -744,6 +820,8 @@ function startMasterMinigameLoop() {
             } else if (activeMinigame === 'hide' && hideSeek) {
                 if (isHost) updateHideSeekTags();
                 if (activeMinigame === 'hide' && hideSeek && hideSeek.seekerId !== myId && !hideSeek.foundIds.includes(myId)) addScore(1);
+            } else if (activeMinigame === 'tag' && isHost) {
+                updateTagTags();
             }
             if (isHost && remaining <= 0) hostStopMinigame(false);
         } else {
@@ -752,7 +830,9 @@ function startMasterMinigameLoop() {
             timerEl.innerText = "Next in " + formatTimeMMSS(waitSec);
 
             if (isHost && waitSec <= 0) {
-                const modes = Object.keys(remotePlayers).length ? MINIGAME_MODES : MINIGAME_MODES.filter(mode => mode !== 'hide');
+                const modes = Object.keys(remotePlayers).length
+                    ? MINIGAME_MODES
+                    : MINIGAME_MODES.filter(mode => mode !== 'hide' && mode !== 'tag');
                 const mode = modes[Math.floor(Math.random() * modes.length)];
                 hostStartMinigame(mode);
             }
