@@ -107,6 +107,12 @@
         #combat-hearts { display: flex; gap: 5px; font-size: 19px; line-height: 1; }
         .heart-full { color: #fc5252; }
         .heart-empty { color: #718096; }
+        #raid-boss-hud { display: none; width: min(440px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 12px; background: rgba(15, 23, 42, 0.94); border: 1px solid #fc5252; color: white; text-align: center; }
+        #raid-boss-heading { display: flex; justify-content: space-between; gap: 12px; color: #feb2b2; font-size: 12px; font-weight: 900; letter-spacing: 1px; }
+        #raid-boss-track { height: 13px; margin-top: 7px; overflow: hidden; border-radius: 8px; background: #4a2028; }
+        #raid-boss-health-fill { width: 100%; height: 100%; background: linear-gradient(90deg, #c53030, #fc5252); transition: width 0.2s ease; }
+        #raid-player-health { display: flex; justify-content: center; gap: 5px; margin-top: 5px; font-size: 18px; }
+        #raid-attack-callout { min-height: 16px; margin-top: 4px; color: #fbd38d; font-size: 11px; font-weight: 800; }
 
         #leaderboard {
             position: absolute; top: 65px; right: 15px; background: rgba(0,0,0,0.7);
@@ -196,6 +202,12 @@
                 <span>HEALTH</span>
                 <span id="combat-hearts"></span>
             </div>
+            <div id="raid-boss-hud" role="status" aria-live="polite">
+                <div id="raid-boss-heading"><span>THE WOBBLE KING</span><span id="raid-boss-health-text">100 / 100</span></div>
+                <div id="raid-boss-track"><div id="raid-boss-health-fill"></div></div>
+                <div id="raid-player-health"></div>
+                <div id="raid-attack-callout"></div>
+            </div>
         </div>
         <button id="mic-btn" onclick="toggleMic()">Mic: OFF</button>
     </div>
@@ -215,7 +227,7 @@
         Click screen to lock mouse<br>
         <strong>WASD</strong> - Move &amp; Wobble<br>
         <strong>SPACE</strong> - Jump<br>
-        <strong>F</strong> - Spatula bonk (combat)<br>
+        <strong>F</strong> - Spatula bonk (combat / raid)<br>
         Explore the kitchen to find hidden hats<br>
         <strong>ESC</strong> - Unlock cursor<br>
         <strong>ENTER</strong> - Chat
@@ -254,21 +266,23 @@ let botPlayers = {};
 // --- MINIGAMES & 2-MINUTE AUTO-ROTATION ---
 const MIN_MINIGAME_DELAY_SEC = 60;
 const MAX_MINIGAME_DELAY_SEC = 60;
-const MINIGAME_MODES = ['crumbs', 'koth', 'lava', 'hide', 'tag', 'combat'];
+const MINIGAME_MODES = ['crumbs', 'koth', 'lava', 'hide', 'tag', 'combat', 'raid'];
 let activeMinigame = null, mgEndTime = 0, nextAutoMgTime = 0, mgInterval = null;
 let crumbs = [], kothRingMesh = null, lavaMesh = null, lavaHeight = -2, lavaAlive = true;
 let hideSeek = null, tagItId = null, tagNextTransferAt = 0;
 const COMBAT_MAX_HEALTH = 3, COMBAT_ATTACK_RANGE = 3.2, COMBAT_ATTACK_COOLDOWN_MS = 850;
 let combatState = null, combatAttackCooldowns = {};
+const RAID_BOSS_MAX_HEALTH = 100, RAID_PLAYER_MAX_HEALTH = 3, RAID_PLAYER_DAMAGE = 8, RAID_ATTACK_RANGE = 7;
+let raidState = null, raidBossMesh = null, raidTelegraphMesh = null, raidAttackCooldowns = {}, raidLastSyncAt = 0;
 
 function isRainbowSecret(name) { return (name || "").trim().toLowerCase() === "bamalamadingdong"; }
 function isEthanGlow(name) { return (name || "").trim().toLowerCase() === "ethan"; }
 function isRoboWibbley(name) { return (name || "").trim().toLowerCase() === "robo-wibbley"; }
 function updateEthanGlow(material, now) {
-    const hue = (Math.sin(now * 0.0018) + 1) / 12;
+    const hue = (now * 0.00035) % 1;
     material.color.setHSL(hue, 1, 0.55);
-    material.emissive.setHSL(hue, 1, 0.28);
-    material.emissiveIntensity = 0.9;
+    material.emissive.setHSL(hue, 1, 0.18);
+    material.emissiveIntensity = 0.65 + Math.sin(now * 0.006) * 0.25;
 }
 function setStatus(msg) { document.getElementById('status').innerText = msg; }
 function generate8DigitCode() { return Math.floor(10000000 + Math.random() * 90000000).toString(); }
@@ -361,7 +375,7 @@ function setupConnection(conn) {
         if (isHost) {
             Object.keys(botPlayers).forEach(id => conn.send({ type: 'bot_join', bot: botSnapshot(id) }));
             if (activeMinigame) {
-                conn.send({ type: 'mg_start', mode: activeMinigame, endTime: mgEndTime, crumbs: crumbs.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z, active: c.active })), hideSeek, tagItId, combat: combatState });
+                conn.send({ type: 'mg_start', mode: activeMinigame, endTime: mgEndTime, crumbs: crumbs.map(c => ({ id: c.id, x: c.x, y: c.y, z: c.z, active: c.active })), hideSeek, tagItId, combat: combatState, raid: raidState });
             } else {
                 conn.send({ type: 'mg_schedule', nextTime: nextAutoMgTime });
             }
@@ -373,9 +387,14 @@ function setupConnection(conn) {
         if (data.type === 'intro') {
             addChatMessage("System", `${data.name} joined!`, "#63b3ed");
             spawnRemotePlayer(conn.peer, data.name, data.color, data.score || 0, data.hat || 'none');
-            if (activeMinigame === 'combat') {
+            if (activeMinigame === 'combat' || activeMinigame === 'raid') {
                 setCombatSpatulas(true);
-                applyCombatState(combatState);
+                if (activeMinigame === 'combat') applyCombatState(combatState);
+            }
+            if (activeMinigame === 'raid' && isHost && raidState) {
+                raidState.aliveIds.push(conn.peer);
+                raidState.health[conn.peer] = RAID_PLAYER_MAX_HEALTH;
+                broadcastRaidState();
             }
             updateLeaderboard();
             if (data.peers) {
@@ -408,6 +427,10 @@ function setupConnection(conn) {
             applyCombatSwing(data.attackerId);
         } else if (data.type === 'combat_state' && conn.peer === hostPeerId) {
             applyCombatState(data);
+        } else if (data.type === 'raid_player_attack' && isHost) {
+            performRaidPlayerAttack(conn.peer);
+        } else if (data.type === 'raid_state' && conn.peer === hostPeerId) {
+            applyRaidState(data);
         } else if (data.type === 'move' && remotePlayers[conn.peer]) {
             remotePlayers[conn.peer].targetPos.set(data.x, data.y, data.z);
             remotePlayers[conn.peer].targetRot = data.ry;
@@ -422,9 +445,9 @@ function setupConnection(conn) {
             remotePlayers[conn.peer].hat = hatId;
             setWibbleyHat(remotePlayers[conn.peer].mesh, hatId);
         } else if (data.type === 'mg_start') {
-            applyMinigameStart(data.mode, data.endTime, data.crumbs, data.hideSeek, data.tagItId, data.combat);
+            applyMinigameStart(data.mode, data.endTime, data.crumbs, data.hideSeek, data.tagItId, data.combat, data.raid);
         } else if (data.type === 'mg_stop') {
-            applyMinigameStop(data.winnerText, data.nextTime, data.tagWinnerIds, data.combatWinnerId);
+            applyMinigameStop(data.winnerText, data.nextTime, data.tagWinnerIds, data.combatWinnerId, data.raidWinnerIds);
         } else if (data.type === 'hide_tag') {
             applyHideSeekTag(data.targetId, data.seekerId);
         } else if (data.type === 'tag_it') {
@@ -464,6 +487,11 @@ function setupConnection(conn) {
                 applyCombatState(state);
                 broadcast({ type: 'combat_state', ...state });
                 if (aliveIds.length === 1) finishCombatRound(aliveIds[0]);
+            } else if (isHost && activeMinigame === 'raid' && raidState?.aliveIds.includes(conn.peer)) {
+                raidState.aliveIds = raidState.aliveIds.filter(id => id !== conn.peer);
+                delete raidState.health[conn.peer];
+                if (!raidState.aliveIds.length) finishRaidRound(false);
+                else broadcastRaidState();
             }
         }
         delete connections[conn.peer];
@@ -684,19 +712,27 @@ function clearMinigameObjects() {
     crumbs.forEach(c => scene.remove(c.mesh)); crumbs = [];
     if (kothRingMesh) { scene.remove(kothRingMesh); kothRingMesh = null; }
     if (lavaMesh) { scene.remove(lavaMesh); lavaMesh = null; }
+    if (raidBossMesh) { scene.remove(raidBossMesh); raidBossMesh = null; }
+    if (raidTelegraphMesh) {
+        scene.remove(raidTelegraphMesh);
+        raidTelegraphMesh.geometry.dispose();
+        raidTelegraphMesh.material.dispose();
+        raidTelegraphMesh = null;
+    }
     lavaHeight = -2; lavaAlive = true;
 }
 
 function hostStartMinigame(mode) {
     if (!isHost) return;
     if (activeMinigame) hostStopMinigame(true);
-    const endTime = mode === 'combat' ? 0 : Date.now() + (mode === 'lava' ? 50 : 60) * 1000;
+    const endTime = mode === 'combat' ? 0 : Date.now() + (mode === 'lava' ? 50 : mode === 'raid' ? 90 : 60) * 1000;
     const crumbData = mode === 'crumbs' ? CRUMB_LOCATIONS.map((p, id) => ({ id, ...p, active: true })) : [];
     const hideSeekData = mode === 'hide' ? createHideSeekRound() : null;
     const tagPlayerId = mode === 'tag' ? createTagRound() : null;
     const combatData = mode === 'combat' ? createCombatRound() : null;
-    applyMinigameStart(mode, endTime, crumbData, hideSeekData, tagPlayerId, combatData);
-    broadcast({ type: 'mg_start', mode, endTime, crumbs: crumbData, hideSeek: hideSeekData, tagItId: tagPlayerId, combat: combatData });
+    const raidData = mode === 'raid' ? createRaidRound() : null;
+    applyMinigameStart(mode, endTime, crumbData, hideSeekData, tagPlayerId, combatData, raidData);
+    broadcast({ type: 'mg_start', mode, endTime, crumbs: crumbData, hideSeek: hideSeekData, tagItId: tagPlayerId, combat: combatData, raid: raidData });
 }
 
 function createHideSeekRound() {
@@ -917,6 +953,250 @@ function finishCombatRound(winnerId) {
     broadcast({ type: 'mg_stop', winnerText, nextTime: nextAutoMgTime, combatWinnerId: winnerId });
 }
 
+function createRaidRound() {
+    const playerIds = [myId, ...Object.keys(remotePlayers).filter(id => !remotePlayers[id]?.isBot)];
+    return {
+        bossHealth: RAID_BOSS_MAX_HEALTH,
+        aliveIds: playerIds,
+        health: Object.fromEntries(playerIds.map(id => [id, RAID_PLAYER_MAX_HEALTH])),
+        bossPosition: { x: 0, y: 0, z: 0 },
+        attack: null,
+        attackSequence: 0,
+        nextAttackAt: Date.now() + 2500
+    };
+}
+
+function createRaidBossMesh() {
+    const group = new THREE.Group();
+    const dark = new THREE.MeshStandardMaterial({ color: 0x09090d, roughness: 0.72, flatShading: true });
+    const red = new THREE.MeshStandardMaterial({ color: 0xc53030, emissive: 0x8b0000, emissiveIntensity: 1.1, flatShading: true });
+    const add = (geometry, material, x, y, z) => {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        group.add(mesh);
+        return mesh;
+    };
+    const body = add(new THREE.DodecahedronGeometry(1, 1), dark, 0, 1.3, 0);
+    body.scale.set(1.25, 1.45, 0.95);
+    const head = add(new THREE.DodecahedronGeometry(0.9, 0), dark, 0, 3.05, -0.05);
+    head.scale.set(1.1, 0.95, 0.9);
+    const armGeo = new THREE.DodecahedronGeometry(0.48, 0);
+    const leftArm = add(armGeo, dark, -1.6, 1.55, -0.05);
+    const rightArm = add(armGeo, dark, 1.6, 1.55, -0.05);
+    leftArm.scale.set(0.8, 1.8, 0.8);
+    rightArm.scale.copy(leftArm.scale);
+    add(new THREE.CylinderGeometry(0.28, 0.36, 1.15, 6), dark, -0.55, 0.34, 0);
+    add(new THREE.CylinderGeometry(0.28, 0.36, 1.15, 6), dark, 0.55, 0.34, 0);
+    const leftHorn = add(new THREE.ConeGeometry(0.3, 1.2, 5), red, -0.72, 4.12, -0.06);
+    const rightHorn = add(new THREE.ConeGeometry(0.3, 1.2, 5), red, 0.72, 4.12, -0.06);
+    leftHorn.rotation.z = -0.42;
+    rightHorn.rotation.z = 0.42;
+    add(new THREE.SphereGeometry(0.17, 8, 6), red, -0.38, 3.12, -0.82);
+    add(new THREE.SphereGeometry(0.17, 8, 6), red, 0.38, 3.12, -0.82);
+    group.scale.setScalar(1.55);
+    group.userData.leftArm = leftArm;
+    group.userData.rightArm = rightArm;
+    group.position.set(0, 0, 0);
+    scene.add(group);
+    return group;
+}
+
+function setRaidTelegraph(attack) {
+    if (raidTelegraphMesh) {
+        scene.remove(raidTelegraphMesh);
+        raidTelegraphMesh.geometry.dispose();
+        raidTelegraphMesh.material.dispose();
+        raidTelegraphMesh = null;
+    }
+    const callout = document.getElementById('raid-attack-callout');
+    if (!attack) {
+        callout.innerText = "";
+        return;
+    }
+    const typeLabels = { slam: "GROUND SLAM — jump or run!", sweep: "HELLFIRE SWEEP — get close or flee!", charge: "WOBBLE CHARGE — dodge sideways!" };
+    callout.innerText = typeLabels[attack.type] || "Incoming attack!";
+    const radius = attack.type === 'slam' ? 7.2 : attack.type === 'sweep' ? 10 : 4.6;
+    const material = new THREE.MeshBasicMaterial({ color: 0xff3030, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
+    raidTelegraphMesh = new THREE.Mesh(new THREE.RingGeometry(radius - 0.18, radius, 48), material);
+    raidTelegraphMesh.rotation.x = -Math.PI / 2;
+    raidTelegraphMesh.position.set(attack.x, 0.08, attack.z);
+    scene.add(raidTelegraphMesh);
+}
+
+function raidStatePacket() {
+    return {
+        bossHealth: raidState.bossHealth,
+        aliveIds: [...raidState.aliveIds],
+        health: { ...raidState.health },
+        bossPosition: { ...raidState.bossPosition },
+        attack: raidState.attack ? { ...raidState.attack } : null
+    };
+}
+
+function applyRaidState(data) {
+    if (activeMinigame !== 'raid' || !data || !Array.isArray(data.aliveIds) || !data.health) return;
+    const previousAttackKey = raidState?.attack ? `${raidState.attack.type}:${raidState.attack.startedAt}` : null;
+    raidState = {
+        ...(raidState || {}),
+        bossHealth: Math.max(0, Math.min(RAID_BOSS_MAX_HEALTH, data.bossHealth)),
+        aliveIds: [...data.aliveIds],
+        health: { ...data.health },
+        bossPosition: data.bossPosition ? { ...data.bossPosition } : { x: 0, y: 0, z: 0 },
+        attack: data.attack ? { ...data.attack } : null
+    };
+    if (raidBossMesh && !raidState.attack) raidBossMesh.position.copy(new THREE.Vector3(raidState.bossPosition.x, raidState.bossPosition.y, raidState.bossPosition.z));
+    const health = raidState.bossHealth;
+    document.getElementById('raid-boss-health-text').innerText = `${health} / ${RAID_BOSS_MAX_HEALTH}`;
+    document.getElementById('raid-boss-health-fill').style.width = `${health / RAID_BOSS_MAX_HEALTH * 100}%`;
+    const playerHealth = raidState.health[myId] || 0;
+    document.getElementById('raid-player-health').innerHTML = Array.from({ length: RAID_PLAYER_MAX_HEALTH }, (_, i) =>
+        `<span class="${i < playerHealth ? 'heart-full' : 'heart-empty'}" aria-hidden="true">♥</span>`
+    ).join('');
+    [myId, ...Object.keys(remotePlayers)].forEach(id => {
+        const player = id === myId ? playerGroup : remotePlayers[id]?.mesh;
+        if (player) setWibbleyGhost(player, !raidState.aliveIds.includes(id));
+    });
+    if (raidState.attack?.type === 'charge' && raidBossMesh) {
+        raidBossMesh.userData.chargeStartedAt = raidState.attack.startedAt;
+    }
+    const attackKey = raidState.attack ? `${raidState.attack.type}:${raidState.attack.startedAt}` : null;
+    if (attackKey !== previousAttackKey) setRaidTelegraph(raidState.attack);
+}
+
+function broadcastRaidState() {
+    if (!raidState) return;
+    applyRaidState(raidStatePacket());
+    broadcast({ type: 'raid_state', ...raidStatePacket() });
+}
+
+function requestRaidAttack() {
+    if (activeMinigame !== 'raid' || !raidState?.aliveIds.includes(myId)) return;
+    if (isHost) performRaidPlayerAttack(myId);
+    else if (connections[hostPeerId]?.open) connections[hostPeerId].send({ type: 'raid_player_attack' });
+}
+
+function performRaidPlayerAttack(attackerId) {
+    if (!isHost || activeMinigame !== 'raid' || !raidState?.aliveIds.includes(attackerId)) return;
+    const now = Date.now();
+    if (now < (raidAttackCooldowns[attackerId] || 0)) return;
+    raidAttackCooldowns[attackerId] = now + 650;
+    const position = playerPositionForId(attackerId);
+    if (!position || Math.hypot(position.x - raidState.bossPosition.x, position.z - raidState.bossPosition.z) > RAID_ATTACK_RANGE) return;
+    applyCombatSwing(attackerId);
+    broadcast({ type: 'combat_swing', attackerId });
+    raidState.bossHealth = Math.max(0, raidState.bossHealth - RAID_PLAYER_DAMAGE);
+    if (raidState.bossHealth === 0) {
+        finishRaidRound(true);
+        return;
+    }
+    broadcastRaidState();
+}
+
+function damageRaidPlayers(playerIds) {
+    playerIds.forEach(id => {
+        if (!raidState.aliveIds.includes(id)) return;
+        raidState.health[id] = Math.max(0, raidState.health[id] - 1);
+        if (raidState.health[id] === 0) {
+            raidState.aliveIds = raidState.aliveIds.filter(aliveId => aliveId !== id);
+            if (id === myId) addChatMessage("Raid Boss", "You were knocked out! Spectating the raid.", "#fc8181");
+            else if (remotePlayers[id]) addChatMessage("Raid Boss", `${remotePlayers[id].name} was knocked out!`, "#fc8181");
+        }
+    });
+}
+
+function resolveRaidAttack(attack) {
+    const ids = [...raidState.aliveIds];
+    if (attack.type === 'slam') {
+        damageRaidPlayers(ids.filter(id => {
+            const p = playerPositionForId(id);
+            return p && Math.hypot(p.x - attack.x, p.z - attack.z) <= 7.2;
+        }));
+    } else if (attack.type === 'sweep') {
+        damageRaidPlayers(ids.filter(id => {
+            const p = playerPositionForId(id);
+            const distance = p && Math.hypot(p.x - raidState.bossPosition.x, p.z - raidState.bossPosition.z);
+            return distance >= 5.2 && distance <= 10;
+        }));
+    } else if (attack.type === 'charge') {
+        damageRaidPlayers(ids.filter(id => {
+            const p = playerPositionForId(id);
+            return p && Math.hypot(p.x - attack.x, p.z - attack.z) <= 4.6;
+        }));
+        raidState.bossPosition = { x: attack.x, y: 0, z: attack.z };
+    }
+    raidState.attack = null;
+    raidState.nextAttackAt = Date.now() + 1800;
+    if (raidState.aliveIds.length === 0) {
+        finishRaidRound(false);
+        return;
+    }
+    broadcastRaidState();
+}
+
+function startRaidAttack(now) {
+    const types = ['slam', 'sweep', 'charge'];
+    const type = types[raidState.attackSequence % types.length];
+    raidState.attackSequence++;
+    const targetId = raidState.aliveIds[Math.floor(Math.random() * raidState.aliveIds.length)];
+    const target = playerPositionForId(targetId) || playerPos;
+    const boss = raidState.bossPosition;
+    const toX = target.x, toZ = target.z;
+    raidState.attack = {
+        type,
+        targetId,
+        x: type === 'sweep' ? boss.x : toX,
+        z: type === 'sweep' ? boss.z : toZ,
+        fromX: boss.x,
+        fromZ: boss.z,
+        startedAt: now,
+        impactAt: now + (type === 'charge' ? 1900 : 1500)
+    };
+    broadcastRaidState();
+}
+
+function updateRaidBoss(dt, now) {
+    if (!raidState || activeMinigame !== 'raid') return;
+    if (!raidBossMesh) raidBossMesh = createRaidBossMesh();
+    const attack = raidState.attack;
+    if (attack?.type === 'charge') {
+        const progress = Math.max(0, Math.min(1, (Date.now() - attack.startedAt) / (attack.impactAt - attack.startedAt)));
+        raidBossMesh.position.set(
+            attack.fromX + (attack.x - attack.fromX) * progress,
+            Math.sin(now * 0.009) * 0.2,
+            attack.fromZ + (attack.z - attack.fromZ) * progress
+        );
+    } else {
+        raidBossMesh.position.set(raidState.bossPosition.x, Math.sin(now * 0.003) * 0.16, raidState.bossPosition.z);
+    }
+    raidBossMesh.rotation.y = Math.sin(now * 0.0007) * 0.18;
+    raidBossMesh.rotation.z = Math.sin(now * 0.004) * 0.035;
+    raidBossMesh.userData.leftArm.rotation.z = -0.18 + Math.sin(now * 0.004) * 0.12;
+    raidBossMesh.userData.rightArm.rotation.z = 0.18 - Math.sin(now * 0.004) * 0.12;
+    if (raidTelegraphMesh) {
+        const pulse = 0.2 + (Math.sin(now * 0.012) + 1) * 0.08;
+        raidTelegraphMesh.material.opacity = pulse;
+    }
+    if (!isHost) return;
+    if (raidState.attack && Date.now() >= raidState.attack.impactAt) {
+        resolveRaidAttack(raidState.attack);
+    } else if (!raidState.attack && Date.now() >= raidState.nextAttackAt) {
+        startRaidAttack(Date.now());
+    } else if (Date.now() - raidLastSyncAt >= 200) {
+        raidLastSyncAt = Date.now();
+        broadcastRaidState();
+    }
+}
+
+function finishRaidRound(won) {
+    if (!isHost || activeMinigame !== 'raid') return;
+    const winners = won ? [...raidState.aliveIds] : [];
+    const winnerText = won ? `The Wobble King is defeated! Survivors earn 100 points!` : "The Wobble King defeated the party. Regroup and try again!";
+    scheduleNextAutoMinigame();
+    applyMinigameStop(winnerText, nextAutoMgTime, [], null, winners);
+    broadcast({ type: 'mg_stop', winnerText, nextTime: nextAutoMgTime, raidWinnerIds: winners });
+}
+
 function applyHideSeekTag(targetId, seekerId) {
     if (!hideSeek || hideSeek.foundIds.includes(targetId)) return;
     hideSeek.foundIds.push(targetId);
@@ -967,8 +1247,9 @@ function hostStopMinigame(silent = false) {
     broadcast({ type: 'mg_stop', winnerText: silent ? null : winnerText, nextTime: nextAutoMgTime, tagWinnerIds });
 }
 
-function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initialTagItId = null, combatData = null) {
+function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initialTagItId = null, combatData = null, raidData = null) {
     clearMinigameObjects();
+    setRaidTelegraph(null);
     if (playerGroup) setWibbleyGhost(playerGroup, false);
     Object.values(remotePlayers).forEach(rp => setWibbleyGhost(rp.mesh, false));
     activeMinigame = mode; mgEndTime = endTime; myScore = 0;
@@ -980,9 +1261,29 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initi
         health: { ...(combatData?.health || Object.fromEntries([myId, ...Object.keys(remotePlayers)].map(id => [id, COMBAT_MAX_HEALTH]))) }
     } : null;
     combatAttackCooldowns = {};
-    setCombatSpatulas(mode === 'combat');
+    raidState = mode === 'raid' ? {
+        bossHealth: raidData?.bossHealth ?? RAID_BOSS_MAX_HEALTH,
+        aliveIds: [...(raidData?.aliveIds || [myId, ...Object.keys(remotePlayers)])],
+        health: { ...(raidData?.health || Object.fromEntries([myId, ...Object.keys(remotePlayers)].map(id => [id, RAID_PLAYER_MAX_HEALTH]))) },
+        bossPosition: { ...(raidData?.bossPosition || { x: 0, y: 0, z: 0 }) },
+        attack: raidData?.attack ? { ...raidData.attack } : null,
+        attackSequence: raidData?.attackSequence || 0,
+        nextAttackAt: raidData?.nextAttackAt || Date.now() + 2500
+    } : null;
+    if (mode === 'raid' && myId && !raidState.aliveIds.includes(myId)) {
+        raidState.aliveIds.push(myId);
+        raidState.health[myId] = RAID_PLAYER_MAX_HEALTH;
+    }
+    raidAttackCooldowns = {};
+    raidLastSyncAt = 0;
+    setCombatSpatulas(mode === 'combat' || mode === 'raid');
     if (mode === 'combat') applyCombatState(combatState);
     else updateCombatHud();
+    document.getElementById('raid-boss-hud').style.display = mode === 'raid' ? 'block' : 'none';
+    if (mode === 'raid') {
+        raidBossMesh = createRaidBossMesh();
+        applyRaidState(raidState);
+    }
     Object.values(remotePlayers).forEach(rp => rp.score = 0);
     Object.entries(botPlayers).forEach(([id, bot]) => {
         bot.score = 0;
@@ -1032,10 +1333,14 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initi
         descEl.innerText = "F swings your spatula. Last one standing wins 50 points!";
         document.getElementById('mg-timer').innerText = "Last one standing!";
         addChatMessage("Kitchen Bonk", "Three hearts each! Bonk with F. Be the last one standing for 50 points!", "#fc8181");
+    } else if (mode === 'raid') {
+        titleEl.innerText = "Raid Boss: The Wobble King";
+        descEl.innerText = "F to bonk the boss. Dodge the slam, sweep, and charge!";
+        addChatMessage("Raid Boss", "The Wobble King is here! Bonk it with F and dodge its three attacks!", "#fc8181");
     }
 }
 
-function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinnerId = null) {
+function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinnerId = null, raidWinnerIds = []) {
     clearMinigameObjects();
     activeMinigame = null;
     if (playerGroup) setWibbleyGhost(playerGroup, false);
@@ -1043,8 +1348,12 @@ function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinner
     hideSeek = null;
     tagItId = null;
     combatState = null;
+    raidState = null;
+    raidAttackCooldowns = {};
     setCombatSpatulas(false);
     updateCombatHud();
+    document.getElementById('raid-boss-hud').style.display = 'none';
+    setRaidTelegraph(null);
     if (nextTime) nextAutoMgTime = nextTime;
     if (tagWinnerIds.includes(myId)) addScore(10);
     tagWinnerIds.forEach(id => addBotScore(id, 10));
@@ -1053,6 +1362,13 @@ function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinner
         remotePlayers[combatWinnerId].score = 50;
         updateLeaderboard();
     }
+    if (raidWinnerIds.includes(myId)) addScore(100);
+    raidWinnerIds.forEach(id => {
+        if (id !== myId && remotePlayers[id]) {
+            remotePlayers[id].score = (remotePlayers[id].score || 0) + 100;
+            updateLeaderboard();
+        }
+    });
     document.getElementById('mg-title').innerText = "Free Roam Kitchen";
     document.getElementById('mg-desc').innerText = winnerText || "Next minigame starts automatically!";
     if (winnerText) addChatMessage("Minigame", winnerText, "#68d391");
@@ -1082,7 +1398,8 @@ function startMasterMinigameLoop() {
                 updateTagTags();
             }
             if (isHost) updateBotMinigameScores();
-            if (isHost && activeMinigame !== 'combat' && remaining <= 0) hostStopMinigame(false);
+            if (isHost && activeMinigame === 'raid' && remaining <= 0) finishRaidRound(false);
+            else if (isHost && activeMinigame !== 'combat' && activeMinigame !== 'raid' && remaining <= 0) hostStopMinigame(false);
         } else {
             const waitSec = Math.max(0, Math.ceil((nextAutoMgTime - Date.now()) / 1000));
             timerEl.style.color = "#fbd38d";
@@ -1329,6 +1646,12 @@ function initCharacterPreview() {
         const now = performance.now(), t = now * 0.002;
         if (isRainbowSecret(document.getElementById('username').value)) {
             previewWibbley.mat.color.setHSL((now * 0.00035) % 1, 0.9, 0.55);
+        } else if (isEthanGlow(document.getElementById('username').value)) {
+            updateEthanGlow(previewWibbley.mat, now);
+        } else {
+            previewWibbley.mat.color.set(myColor);
+            previewWibbley.mat.emissive.set(0x000000);
+            previewWibbley.mat.emissiveIntensity = 0;
         }
         previewWibbley.group.rotation.y = Math.sin(t * 0.8) * 0.7;
         previewWibbley.group.rotation.z = Math.sin(t * 2) * 0.06;
@@ -2128,7 +2451,10 @@ function init3DWorld() {
     window.addEventListener('keydown', (e) => {
         if (inGame && document.activeElement !== chatInput) {
             keys[e.code] = true;
-            if (e.code === 'KeyF' && !e.repeat && activeMinigame === 'combat') requestCombatAttack();
+            if (e.code === 'KeyF' && !e.repeat) {
+                if (activeMinigame === 'combat') requestCombatAttack();
+                else if (activeMinigame === 'raid') requestRaidAttack();
+            }
         }
     });
     window.addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -2256,6 +2582,7 @@ function animate() {
             setWibbleyGhost(playerGroup, true);
         }
     }
+    if (activeMinigame === 'raid') updateRaidBoss(dt, now);
 
     let fwd = (keys['KeyW'] ? 1 : 0) - (keys['KeyS'] ? 1 : 0), rgt = (keys['KeyD'] ? 1 : 0) - (keys['KeyA'] ? 1 : 0);
     const moveDir = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)).multiplyScalar(fwd).addScaledVector(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), rgt);
