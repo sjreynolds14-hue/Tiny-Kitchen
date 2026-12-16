@@ -392,6 +392,8 @@ function setupConnection(conn) {
                 player.targetPos.set(bot.x, bot.y, bot.z);
                 player.targetRot = bot.ry;
                 player.isMoving = bot.moving;
+                player.score = bot.score || 0;
+                if (activeMinigame === 'lava' && bot.lavaAlive === false) setWibbleyGhost(player.mesh, true);
             });
         } else if (data.type === 'combat_attack' && isHost) {
             performCombatAttack(conn.peer);
@@ -646,6 +648,14 @@ function updateLeaderboard() {
     document.getElementById('lb-list').innerHTML = entries.map((e, i) => `<div class="lb-row"><span style="color:${e.color}">${i === 0 ? '[1st] ' : ''}${e.name}</span><span>${e.score}</span></div>`).join('');
 }
 
+function addBotScore(id, points) {
+    const player = remotePlayers[id], bot = botPlayers[id];
+    if (!player?.isBot || !bot) return;
+    player.score = (player.score || 0) + points;
+    bot.score = player.score;
+    updateLeaderboard();
+}
+
 // --- MINIGAMES ENGINE ---
 const CRUMB_LOCATIONS = [
     { x: 0, y: 1, z: 25 }, { x: -18, y: 1, z: 10 }, { x: 20, y: 1, z: 5 },
@@ -764,17 +774,33 @@ function setCombatSpatulas(enabled) {
         }
         if (player.userData.combatSpatula) return;
         const spatula = new THREE.Group();
+        const wood = new THREE.MeshStandardMaterial({ color: 0x9c5b2e, flatShading: true });
+        const gripMaterial = new THREE.MeshStandardMaterial({ color: 0x5b3421, flatShading: true });
+        const bladeMaterial = new THREE.MeshStandardMaterial({ color: 0x63b3ed, flatShading: true, metalness: 0.18, roughness: 0.42 });
         const handle = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.045, 0.045, 0.62, 6),
-            new THREE.MeshStandardMaterial({ color: 0x9c5b2e, flatShading: true })
+            new THREE.CylinderGeometry(0.045, 0.065, 0.64, 8),
+            wood
         );
-        handle.position.y = 0.3;
+        handle.position.y = 0.4;
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.055, 0.2, 8), gripMaterial);
+        grip.position.y = 0.1;
+        const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.055, 0.12, 8), bladeMaterial);
+        ferrule.position.y = 0.76;
+        const head = new THREE.Group();
+        head.position.set(0, 0.86, -0.1);
         const blade = new THREE.Mesh(
-            new THREE.BoxGeometry(0.48, 0.12, 0.38),
-            new THREE.MeshStandardMaterial({ color: 0x63b3ed, flatShading: true })
+            new THREE.BoxGeometry(0.58, 0.1, 0.44),
+            bladeMaterial
         );
-        blade.position.set(0, 0.66, -0.12);
-        spatula.add(handle, blade);
+        blade.position.z = -0.18;
+        head.add(blade);
+        const slotMaterial = new THREE.MeshStandardMaterial({ color: 0x2b6f99, flatShading: true });
+        [-0.16, 0, 0.16].forEach(x => {
+            const slot = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.014, 0.22), slotMaterial);
+            slot.position.set(x, 0.056, -0.18);
+            head.add(slot);
+        });
+        spatula.add(handle, grip, ferrule, head);
         spatula.position.set(0.52, 0.82, -0.08);
         player.add(spatula);
         player.userData.combatSpatula = spatula;
@@ -791,9 +817,16 @@ function updateCombatSpatula(player, now) {
     const spatula = player?.userData.combatSpatula;
     if (!spatula) return;
     const elapsed = now - (spatula.userData.swingStartedAt ?? -1000);
-    spatula.rotation.z = elapsed >= 0 && elapsed < 320
-        ? -Math.sin(elapsed / 320 * Math.PI) * 1.35
-        : 0;
+    if (elapsed < 0 || elapsed >= 420) {
+        spatula.rotation.set(0, 0, 0);
+        spatula.position.y = 0.82;
+        return;
+    }
+    const progress = elapsed / 420;
+    const windup = progress < 0.28 ? 1 - progress / 0.28 : 0;
+    const strike = progress >= 0.28 ? Math.sin((progress - 0.28) / 0.72 * Math.PI) : 0;
+    spatula.rotation.set(-0.3 * windup + 0.24 * strike, -0.95 * windup + 1.15 * strike, -0.55 * windup - 0.9 * strike);
+    spatula.position.y = 0.82 + 0.14 * strike;
 }
 
 function applyCombatState(data) {
@@ -887,6 +920,7 @@ function applyHideSeekTag(targetId, seekerId) {
         setWibbleyGhost(remotePlayers[targetId].mesh, true);
     }
     if (seekerId === myId) addScore(10);
+    else addBotScore(seekerId, 10);
 }
 
 function updateHideSeekTags() {
@@ -943,6 +977,11 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initi
     if (mode === 'combat') applyCombatState(combatState);
     else updateCombatHud();
     Object.values(remotePlayers).forEach(rp => rp.score = 0);
+    Object.entries(botPlayers).forEach(([id, bot]) => {
+        bot.score = 0;
+        bot.lavaAlive = true;
+        bot.targetY = remotePlayers[id]?.mesh.position.y || 0;
+    });
     updateLeaderboard();
 
     const titleEl = document.getElementById('mg-title'), descEl = document.getElementById('mg-desc');
@@ -990,13 +1029,10 @@ function applyMinigameStart(mode, endTime, crumbData, hideSeekData = null, initi
 }
 
 function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinnerId = null) {
-    const wasCombat = activeMinigame === 'combat';
     clearMinigameObjects();
     activeMinigame = null;
-    if (!wasCombat) {
-        if (playerGroup) setWibbleyGhost(playerGroup, false);
-        Object.values(remotePlayers).forEach(rp => setWibbleyGhost(rp.mesh, false));
-    }
+    if (playerGroup) setWibbleyGhost(playerGroup, false);
+    Object.values(remotePlayers).forEach(rp => setWibbleyGhost(rp.mesh, false));
     hideSeek = null;
     tagItId = null;
     combatState = null;
@@ -1004,6 +1040,7 @@ function applyMinigameStop(winnerText, nextTime, tagWinnerIds = [], combatWinner
     updateCombatHud();
     if (nextTime) nextAutoMgTime = nextTime;
     if (tagWinnerIds.includes(myId)) addScore(10);
+    tagWinnerIds.forEach(id => addBotScore(id, 10));
     if (combatWinnerId === myId) addScore(50);
     else if (combatWinnerId && remotePlayers[combatWinnerId]) {
         remotePlayers[combatWinnerId].score = 50;
@@ -1037,6 +1074,7 @@ function startMasterMinigameLoop() {
             } else if (activeMinigame === 'tag' && isHost) {
                 updateTagTags();
             }
+            if (isHost) updateBotMinigameScores();
             if (isHost && activeMinigame !== 'combat' && remaining <= 0) hostStopMinigame(false);
         } else {
             const waitSec = Math.max(0, Math.ceil((nextAutoMgTime - Date.now()) / 1000));
@@ -1324,13 +1362,13 @@ function spawnRemotePlayer(id, name, color, score = 0, hatId = 'none', isBot = f
     };
 }
 
-function isBotPositionClear(x, z) {
+function isBotPositionClear(x, z, y = 0) {
     const radius = 0.45, height = 1.8;
     if (x < -84 || x > 84 || z < -84 || z > 84) return false;
     return !colliders.some(box =>
         x + radius > box.minX && x - radius < box.maxX &&
         z + radius > box.minZ && z - radius < box.maxZ &&
-        height > box.minY && 0 < box.maxY
+        y + height > box.minY && y < box.maxY
     );
 }
 
@@ -1354,7 +1392,8 @@ function botSnapshot(id) {
     return {
         id, name: bot.name, color: bot.color,
         x: player.mesh.position.x, y: player.mesh.position.y, z: player.mesh.position.z,
-        ry: player.mesh.rotation.y, moving: player.isMoving
+        ry: player.mesh.rotation.y, moving: player.isMoving, score: player.score || 0,
+        lavaAlive: bot.lavaAlive
     };
 }
 
@@ -1368,8 +1407,9 @@ function spawnBotPlayers() {
         const position = randomBotPosition();
         spawnRemotePlayer(id, name, color, 0, 'antenna', true, position);
         botPlayers[id] = {
-            name, color, targetX: position.x, targetZ: position.z,
-            nextTargetAt: 0, speed: 2.5 + Math.random() * 1.2
+            name, color, targetX: position.x, targetY: position.y, targetZ: position.z,
+            nextTargetAt: 0, nextDecisionAt: 0, speed: 2.5 + Math.random() * 1.2,
+            score: 0, lavaAlive: true
         };
         broadcast({ type: 'bot_join', bot: botSnapshot(id) });
     }
@@ -1380,8 +1420,9 @@ function chooseBotTarget(id, now) {
     for (let attempt = 0; attempt < 20; attempt++) {
         const targetX = player.mesh.position.x + (Math.random() * 2 - 1) * 24;
         const targetZ = player.mesh.position.z + (Math.random() * 2 - 1) * 24;
-        if (isBotPositionClear(targetX, targetZ)) {
+        if (isBotPositionClear(targetX, targetZ, player.mesh.position.y)) {
             bot.targetX = targetX;
+            bot.targetY = 0;
             bot.targetZ = targetZ;
             bot.nextTargetAt = now + 3500 + Math.random() * 4500;
             return;
@@ -1390,10 +1431,109 @@ function chooseBotTarget(id, now) {
     bot.nextTargetAt = now + 1000;
 }
 
+function getBotMinigameTarget(id) {
+    const bot = botPlayers[id], player = remotePlayers[id];
+    if (!bot || !player) return null;
+    const position = player.mesh.position;
+    if (activeMinigame === 'crumbs') {
+        const available = crumbs.filter(crumb => crumb.active);
+        if (!available.length) return null;
+        const crumb = available.reduce((nearest, item) =>
+            Math.hypot(item.x - position.x, item.y - position.y, item.z - position.z) <
+            Math.hypot(nearest.x - position.x, nearest.y - position.y, nearest.z - position.z) ? item : nearest
+        );
+        return { x: crumb.x, y: Math.max(0, crumb.y - 0.9), z: crumb.z };
+    }
+    if (activeMinigame === 'koth') {
+        return position.y < 51.5
+            ? { x: -45, y: 52, z: -65 }
+            : { x: -60, y: 52, z: -65 };
+    }
+    if (activeMinigame === 'lava') {
+        return position.y < 24.5 ? { x: 77, y: 25.2, z: 10 } : { x: 83.5, y: 25.2, z: 10 };
+    }
+    if (activeMinigame === 'tag' && tagItId) {
+        if (tagItId === id) {
+            const targets = [myId, ...Object.keys(remotePlayers)].filter(targetId => targetId !== id);
+            const target = targets.map(targetId => playerPositionForId(targetId)).filter(Boolean)
+                .reduce((nearest, item) =>
+                    !nearest || Math.hypot(item.x - position.x, item.z - position.z) <
+                    Math.hypot(nearest.x - position.x, nearest.z - position.z) ? item : nearest, null);
+            return target ? { x: target.x, y: target.y, z: target.z } : null;
+        }
+        const itPosition = playerPositionForId(tagItId);
+        if (!itPosition) return null;
+        const dx = position.x - itPosition.x, dz = position.z - itPosition.z;
+        const distance = Math.hypot(dx, dz) || 1;
+        return { x: Math.max(-82, Math.min(82, position.x + dx / distance * 18)),
+            y: position.y, z: Math.max(-82, Math.min(82, position.z + dz / distance * 18)) };
+    }
+    if (activeMinigame === 'hide' && hideSeek) {
+        if (hideSeek.foundIds.includes(id)) return null;
+        if (hideSeek.seekerId === id) {
+            const targets = [myId, ...Object.keys(remotePlayers)]
+                .filter(targetId => targetId !== id && !hideSeek.foundIds.includes(targetId));
+            const target = targets.map(targetId => playerPositionForId(targetId)).filter(Boolean)
+                .reduce((nearest, item) =>
+                    !nearest || Math.hypot(item.x - position.x, item.z - position.z) <
+                    Math.hypot(nearest.x - position.x, nearest.z - position.z) ? item : nearest, null);
+            return target ? { x: target.x, y: target.y, z: target.z } : null;
+        }
+        const seeker = playerPositionForId(hideSeek.seekerId);
+        if (!seeker) return null;
+        const dx = position.x - seeker.x, dz = position.z - seeker.z;
+        const distance = Math.hypot(dx, dz) || 1;
+        return { x: Math.max(-82, Math.min(82, position.x + dx / distance * 18)),
+            y: position.y, z: Math.max(-82, Math.min(82, position.z + dz / distance * 18)) };
+    }
+    return null;
+}
+
+function collectBotCrumbs(id) {
+    const player = remotePlayers[id];
+    if (!player || activeMinigame !== 'crumbs') return;
+    for (const crumb of crumbs) {
+        if (!crumb.active) continue;
+        const dx = player.mesh.position.x - crumb.x;
+        const dy = player.mesh.position.y + 0.9 - crumb.y;
+        const dz = player.mesh.position.z - crumb.z;
+        if (dx * dx + dy * dy + dz * dz >= 2.6) continue;
+        crumb.active = false;
+        crumb.mesh.visible = false;
+        addBotScore(id, 10);
+        broadcast({ type: 'crumb_taken', id: crumb.id });
+    }
+}
+
+function updateBotMinigameScores() {
+    if (!isHost || !activeMinigame) return;
+    Object.entries(botPlayers).forEach(([id, bot]) => {
+        const player = remotePlayers[id];
+        if (!player) return;
+        const position = player.mesh.position;
+        if (activeMinigame === 'koth' && position.y >= 51.5 &&
+            (position.x + 60) ** 2 + (position.z + 65) ** 2 <= 55) {
+            addBotScore(id, 5);
+        } else if (activeMinigame === 'lava') {
+            if (bot.lavaAlive && position.y < lavaHeight - 0.1) {
+                bot.lavaAlive = false;
+                player.isMoving = false;
+                setWibbleyGhost(player.mesh, true);
+            }
+            if (bot.lavaAlive) addBotScore(id, 2);
+        } else if (activeMinigame === 'hide' && hideSeek &&
+            hideSeek.seekerId !== id && !hideSeek.foundIds.includes(id)) {
+            addBotScore(id, 1);
+        }
+    });
+}
+
 function updateBots(dt, now) {
     Object.keys(botPlayers).forEach(id => {
         const bot = botPlayers[id], player = remotePlayers[id];
         if (!player) return;
+        if (activeMinigame === 'hide' && hideSeek?.foundIds.includes(id)) { player.isMoving = false; return; }
+        if (activeMinigame === 'lava' && !bot.lavaAlive) { player.isMoving = false; return; }
         if (activeMinigame === 'combat' && combatState && !isCombatAlive(id)) { player.isMoving = false; return; }
         if (activeMinigame === 'combat' && combatState && now >= (bot.blockedUntil || 0)) {
             let target = null, nearest = Infinity;
@@ -1406,13 +1546,26 @@ function updateBots(dt, now) {
             });
             if (target) {
                 bot.targetX = target.x;
+                bot.targetY = target.y;
                 bot.targetZ = target.z;
                 bot.nextTargetAt = now + 250;
                 if (nearest <= COMBAT_ATTACK_RANGE) performCombatAttack(id);
             } else if (now >= bot.nextTargetAt) {
                 chooseBotTarget(id, now);
             }
-        } else {
+        } else if (activeMinigame === 'combat') {
+            // Keep the combat target while the bot's movement is temporarily blocked.
+        } else if (activeMinigame && now >= bot.nextDecisionAt) {
+            const target = getBotMinigameTarget(id);
+            if (target) {
+                bot.targetX = target.x;
+                bot.targetY = target.y;
+                bot.targetZ = target.z;
+                bot.nextDecisionAt = now + (activeMinigame === 'tag' || activeMinigame === 'hide' ? 350 : 1500);
+            } else if (now >= bot.nextTargetAt) {
+                chooseBotTarget(id, now);
+            }
+        } else if (!activeMinigame) {
             const dx = bot.targetX - player.mesh.position.x;
             const dz = bot.targetZ - player.mesh.position.z;
             if (now >= bot.nextTargetAt || dx * dx + dz * dz < 2.25) chooseBotTarget(id, now);
@@ -1420,15 +1573,40 @@ function updateBots(dt, now) {
         const dx = bot.targetX - player.mesh.position.x;
         const dz = bot.targetZ - player.mesh.position.z;
         const distance = Math.hypot(dx, dz);
-        if (distance < 0.1) {
-            player.targetRot = Math.atan2(-dx, -dz);
+        const currentY = player.mesh.position.y;
+        const dy = (bot.targetY || 0) - currentY;
+        if (distance < 0.1 && Math.abs(dy) < 0.1) {
             player.isMoving = false;
             return;
         }
-        const step = Math.min(bot.speed * dt, distance);
-        const nextX = player.mesh.position.x + dx / distance * step;
-        const nextZ = player.mesh.position.z + dz / distance * step;
-        if (!isBotPositionClear(nextX, nextZ)) {
+        const speed = activeMinigame ? Math.max(bot.speed, 5) : bot.speed;
+        const step = distance > 0.1 ? Math.min(speed * dt, distance) : 0;
+        const nextX = player.mesh.position.x + (distance > 0.1 ? dx / distance * step : 0);
+        const nextZ = player.mesh.position.z + (distance > 0.1 ? dz / distance * step : 0);
+        let nextY = currentY + Math.sign(dy) * Math.min(Math.abs(dy), (activeMinigame ? Math.max(speed * 2, 8) : speed) * dt);
+        let moveX = nextX, moveZ = nextZ;
+        if (!isBotPositionClear(moveX, moveZ, nextY)) {
+            if (isBotPositionClear(moveX, player.mesh.position.z, currentY)) {
+                moveZ = player.mesh.position.z;
+                nextY = currentY;
+            } else if (isBotPositionClear(player.mesh.position.x, moveZ, currentY)) {
+                moveX = player.mesh.position.x;
+                nextY = currentY;
+            } else if (isBotPositionClear(moveX, moveZ, currentY)) nextY = currentY;
+            else if (isBotPositionClear(player.mesh.position.x, player.mesh.position.z, nextY)) {
+                moveX = player.mesh.position.x;
+                moveZ = player.mesh.position.z;
+            } else {
+                bot.nextTargetAt = 0;
+                if (activeMinigame === 'combat') {
+                    bot.blockedUntil = now + 1500;
+                    chooseBotTarget(id, now);
+                }
+                player.isMoving = false;
+                return;
+            }
+        }
+        if (moveX === player.mesh.position.x && moveZ === player.mesh.position.z && nextY === currentY) {
             bot.nextTargetAt = 0;
             if (activeMinigame === 'combat') {
                 bot.blockedUntil = now + 1500;
@@ -1437,10 +1615,11 @@ function updateBots(dt, now) {
             player.isMoving = false;
             return;
         }
-        player.mesh.position.set(nextX, 0, nextZ);
+        player.mesh.position.set(moveX, nextY, moveZ);
         player.targetPos.copy(player.mesh.position);
         player.targetRot = Math.atan2(-dx, -dz);
         player.isMoving = true;
+        collectBotCrumbs(id);
     });
 }
 
