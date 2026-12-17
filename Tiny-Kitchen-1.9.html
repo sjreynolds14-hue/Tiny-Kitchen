@@ -310,6 +310,7 @@ let selectedHat = ownedHats.has(localStorage.getItem('wobble-kitchen-equipped-ha
 let botPlayers = {};
 let goldSkinUnlocked = localStorage.getItem('wobble-kitchen-gold-skin') === 'true';
 let goldSkinEnabled = goldSkinUnlocked && localStorage.getItem('wobble-kitchen-gold-skin-enabled') === 'true';
+    updateGoldSkinToggle();
 let goldBossDefeated = goldSkinUnlocked, goldBossState = null, goldBossMesh = null, goldBossShockwave = null;
 let goldBossAttackCooldowns = {}, orbitHatOwners = new Set(), goldBossLastImpactKey = null, goldBossLastSyncAt = 0;
 let goldBossFireballMesh = null, goldBossFireballAttackKey = null, goldBossHudLastUpdateAt = 0;
