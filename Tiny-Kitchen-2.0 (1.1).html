@@ -4674,7 +4674,7 @@ function setWibbleyHat(wibbley, id) {
     if (wibbley.userData.hatMesh) wibbley.remove(wibbley.userData.hatMesh);
     const hatMesh = createLowPolyHat(HATS[id] ? id : 'none');
     if (hatMesh) {
-        hatMesh.position.y = 0.1;
+        hatMesh.position.y = -0.04;
         wibbley.add(hatMesh);
         wibbley.userData.hatMesh = hatMesh;
     } else {
